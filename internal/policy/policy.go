@@ -22,6 +22,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"github.com/psewar/vordr/internal/protocol"
+	"github.com/psewar/vordr/internal/secinv"
 	"github.com/psewar/vordr/internal/source/winget"
 )
 
@@ -46,6 +47,33 @@ type Config struct {
 	// GuestBackup: this host is the hypervisor, and the hub may ask it to back up one of its guests right before that
 	// guest installs (verb backup, ADR-0096). Without it the agent does not offer backups.
 	GuestBackup *GuestBackup `yaml:"guest_backup"`
+	// SecurityInventory: the security inventory of a Windows host (design/security-findings.md 3.1), sent to a hub
+	// that takes it (ADR-0216).
+	SecurityInventory SecurityInventory `yaml:"security_inventory"`
+}
+
+// SecurityInventory: Roots are further folders with applications the inventory searches with their subfolders,
+// besides the program folders, ProgramData, inetpub and the folders of what starts applications. Each an absolute
+// folder on a local fixed disk: a network drive would make the agent connect as the machine account.
+type SecurityInventory struct {
+	Roots []string `yaml:"roots"`
+}
+
+// MaxSecurityRoots bounds security_inventory.roots.
+const MaxSecurityRoots = 32
+
+// RootIssues: the roots of security_inventory that do not lie on a local fixed disk, as fixed tells. check-config and
+// the inventory command refuse them; the agent's search passes over them, so that a drive missing at a start does not
+// keep the agent from running.
+func (c *Config) RootIssues(fixed func(string) bool) []Issue {
+	var out []Issue
+	for i, r := range c.SecurityInventory.Roots {
+		if secinv.LocalPath(r) && !fixed(r) {
+			out = append(out, Issue{fmt.Sprintf("security_inventory.roots[%d]", i), fmt.Sprintf("%q is not on a "+
+				"local fixed disk: the inventory searches no network, removable or optical drive", r)})
+		}
+	}
+	return out
 }
 
 // GuestBackup: where the backups go and how long one may take. Which guest is backed up comes from the hub's job;
@@ -635,6 +663,15 @@ func (c *Config) Validate() []Issue {
 			add("packages.containers", "the images are part of the inventory: packages.inventory must stay on")
 		case slices.ContainsFunc(c.Packages.Locations, func(l PackageLocation) bool { return l.ID == "containers" }):
 			add("packages.containers", "the location id \"containers\" is taken by the images; rename that location")
+		}
+	}
+	if len(c.SecurityInventory.Roots) > MaxSecurityRoots {
+		add("security_inventory.roots", "at most %d folders", MaxSecurityRoots)
+	}
+	for i, r := range c.SecurityInventory.Roots {
+		if !secinv.LocalPath(r) {
+			add(fmt.Sprintf("security_inventory.roots[%d]", i), "%q is not an absolute folder on a drive letter, "+
+				"such as D:\\Apps", r)
 		}
 	}
 	for field, raw := range map[string]string{"packages.registries.pypi": c.Packages.Registries.PyPI,

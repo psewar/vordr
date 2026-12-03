@@ -413,3 +413,42 @@ func TestWindowOpensIsTheFirstMinuteTheWindowSaysYes(t *testing.T) {
 		}
 	}
 }
+
+// security_inventory.roots: absolute folders on a drive letter, at most MaxSecurityRoots; on a local fixed disk, which
+// check-config asks of Windows (RootIssues) - not the agent's start, which a missing drive must not stop.
+func TestSecurityInventoryRoots(t *testing.T) {
+	issuesFor := func(roots ...string) []Issue {
+		cfg, issues := Parse([]byte("node: host-a\n"))
+		if len(issues) > 0 {
+			t.Fatal(issues)
+		}
+		cfg.SecurityInventory.Roots = roots
+		var out []Issue
+		for _, i := range cfg.Validate() {
+			if strings.HasPrefix(i.Field, "security_inventory") {
+				out = append(out, i)
+			}
+		}
+		return out
+	}
+	if issues := issuesFor(`D:\Apps`, `C:\Services\Web`, `Z:\Share`); len(issues) > 0 {
+		t.Errorf("local folders refused: %v", issues)
+	}
+	for _, bad := range []string{`Apps`, `\\server.invalid\share`, `D:\Apps\..\Windows`, `D:\Apps\NUL`} {
+		if issues := issuesFor(bad); len(issues) != 1 {
+			t.Errorf("%s: %v", bad, issues)
+		}
+	}
+	many := make([]string, MaxSecurityRoots+1)
+	for i := range many {
+		many[i] = `D:\Apps`
+	}
+	if issues := issuesFor(many...); len(issues) != 1 || issues[0].Field != "security_inventory.roots" {
+		t.Errorf("too many roots: %v", issues)
+	}
+	cfg := Config{SecurityInventory: SecurityInventory{Roots: []string{`D:\Apps`, `Z:\Share`, `Apps`}}}
+	issues := cfg.RootIssues(func(p string) bool { return !strings.HasPrefix(strings.ToUpper(p), "Z:") })
+	if len(issues) != 1 || issues[0].Field != "security_inventory.roots[1]" {
+		t.Errorf("a root not on a fixed disk: %v", issues)
+	}
+}

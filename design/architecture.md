@@ -143,8 +143,9 @@ TLS secures confidentiality. Trust in jobs and binaries rests on the signatures
 |---|---|---|
 | taken over a host | forge its state | influence other hosts, create jobs |
 | taken over the proxy container | operate the appliances whose credentials it holds and read their configuration backups ([proxy-agent.md](proxy-agent.md) 7); queue the firewall's vendor update (ADR-0205) | put a command on the firewall (a request carries its kind, an add-on's name and an id; the root job checks it again), choose packages or sources |
-| taken over the hub | read the inventory; trigger allowed jobs, with a reason also outside the window (ADR-0087); forge the HA display | put commands or code on hosts, choose packages, widen the scope, get around the reboot ban or the minimum interval, swap agent binaries |
+| taken over the hub | read the inventory, also which Windows host has which finding (ADR-0216); trigger allowed jobs, with a reason also outside the window (ADR-0087); forge the HA display | put commands or code on hosts, choose packages, widen the scope, get around the reboot ban or the minimum interval, swap agent binaries |
 | an approved Home Assistant | trigger check and install, with a reason also outside the window, with role `admin` also reboots (12) – through the hub, so within the policies; with role `admin` fetch the signed agent release for a new host, at most 4 one-time downloads per 15 minutes (10.4); where `hub.yaml` sets `ha_approves_hosts`, with role `admin` approve a waiting host with the fingerprint the hub holds (10.1) | more than the hub; undo a rejection, reject or forget a host, take a known host's name with another key; reboot a host that does not need it, again after a reboot that did not take (ADR-0153), outside a window the host keeps shut (ADR-0154) or while its idle check says busy (ADR-0155) |
+| an approved client with role `operate` | hand the hub a host's findings list, which only changes the views ([security-findings.md](security-findings.md) 9) | make an agent read, open or act on anything of the list |
 | the network (eavesdrop, redirect) | disturb connections | forge jobs (hub signature), slip in binaries (operator signature and SHA-256) |
 | the operator key | put code on all agents | – hence never on the hub; rotation through a new public key in the agent configuration |
 
@@ -186,13 +187,14 @@ arbitrary services.
 | `job_status` | accepted or rejected with code, phase, progress, result (7.3) |
 | `heartbeat` | alive, every 30 s. The hub answers with a heartbeat; 90 s of silence means on both sides: connection dead |
 | `inventory` | packages of pip, pipx and npm per location (11.2), after every check; only to a hub whose `status` names the feature `inventory` |
+| `system_inventory` | the security inventory of a Windows host - .NET runtimes and their use, OpenSSL libraries, the uninstall list, winget's packages ([security-findings.md](security-findings.md) 6) - after every check that reached the hub, read in the background; only to a hub whose `status` names the feature `system_inventory` |
 
 The hub answers `hello` with `status` (`pending_approval`, `approved` or `rejected` with reason `bad_hello`,
 `key_mismatch`, `too_many_pending`, `rejected`) and sends `status` again as soon as the state changes. It sends jobs
 only to approved hosts and only with verbs that the agent named in the `hello`.
 
 **Hub features** (since hub 0.18.0): Every `status` carries `features`, the message types this hub accepts beyond the
-base protocol (`inventory`, `vet`, `containers`, `image_contents`). What the `hello` may carry beyond it is announced
+base protocol (`inventory`, `vet`, `containers`, `image_contents`, `system_inventory`). What the `hello` may carry beyond it is announced
 already in the challenge, because the hello comes before the status: `ack` (10.2) and `reboot_window` (10.2,
 [ADR-0187](../docs/adr/0187-the-agent-reports-its-reboot-window-and-home-assistant-says-when-a-reboot-can-run.md)). An
 older hub drops the connection on a message it does not know and refuses a hello with a field it does not know. The
@@ -243,6 +245,11 @@ stays.
 - Of an inventory with more than 1,024 locations the hub keeps the first; the agent reports no more and logs that it
   found more. A location id may have up to 64 characters; one longer than a scope takes (32) is shown, but offers no
   update by button.
+- A `system_inventory` is taken whole or refused whole
+  ([ADR-0216](../docs/adr/0216-findings-are-data-compared-with-the-inventory-never-a-path-to-act-on.md)): at most
+  1 MiB, format 1, every text at most 4,096 bytes without control characters, every list at most 10,000 entries, every
+  map 1,024, every number from 0. Every field is bounded by its kind, so a field a newer agent adds is bounded too.
+  Refused, the host keeps its last inventory and its connection; `system_inventory_refused` names the field.
 - Keys - states, codes, phases, reasons, fact keys - are bounded by their characters, not by the values this hub knows.
   Text has no control characters. Where the agent caps a list itself (locations, packages per location and per image,
   the packages of a run's summary), the hub takes exactly that cap. The ADR lists every bound and how it was chosen.
@@ -294,6 +301,7 @@ update:
 ```
 vordr-agent check [--no-refresh] | identity | check-config | hub-check | version
 vordr-agent packages [--plan <location>[/<name>] | --plan-deps <location>:<name>[,<name>…]]   # 11.2, 11.4
+vordr-agent inventory [--findings <file>] [--root <folder>]...   # Windows only, security-findings.md
 vordr-agent run                                                 # the service itself
 vordr-agent install --hub <wss-url> --hub-key <base64> [--node <name>] [--ca-file <path>]
     [--operator-key <base64> [--backup-operator-key <base64>]] [--replace-config "<reason>"]   # Linux only (10.1)
@@ -309,6 +317,12 @@ before `hub_key` failed, 2 `agent.yaml` not usable, 3 the hub does not sign with
 
 Install and reboot come only as a signed job from the hub: from HA, from the queue or from the automation (10.3),
 outside the window with a reason (6.4). There is no command on the host for it.
+
+`inventory` prints the shared .NET runtimes with the applications that use them, OpenSSL libraries with owner and
+users, and with a findings list the status of each finding and the install scope that fixes it
+([security-findings.md](security-findings.md),
+[ADR-0215](../docs/adr/0215-the-agent-reads-a-security-inventory-of-windows-hosts-itself-in-go.md)). Its exit code:
+0 printed, 2 refused before reading anything.
 
 ### 6.4 Runs outside the window
 
@@ -1992,6 +2006,12 @@ entry in `install.allowed_scopes`, Vördr only reports and pulls, starts or chan
   host with a different key is rejected until it is removed with `forget`. The register keeps the fields of a hello,
   a report, an inventory and a job status only within their bounds (6.2).
 - Checks HA commands against the host's reported policy before it signs.
+- **Security findings** of Windows hosts ([security-findings.md](security-findings.md) 6,
+  [ADR-0216](../docs/adr/0216-findings-are-data-compared-with-the-inventory-never-a-path-to-act-on.md)): the hub keeps
+  per host the last security inventory and the findings list an approved client with role `operate` handed it
+  (`<state_dir>/security/<node>.json`), checks the one against the other with the function of `vordr-agent inventory`
+  after each new one, and shows the result in the host view (`security_findings`). Nothing of the list reaches the
+  agent, and the hub reads nothing on the host: a path the inventory does not cover stays `unknown`.
 - Reports problem cases: host silent (`offline`), `stale`, waiting approvals, failed agent updates.
 
 ## 13. Platforms and build

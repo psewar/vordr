@@ -25,6 +25,10 @@ an approved client and creates one device per host, with its update sources and 
 - Signed self-update of the agents with rollback; releases are signed with `vordr-release` on the operator's machine.
 - Packages from pip, pipx and npm, and container images: inventory, known vulnerabilities and malware from the OSV
   data, optionally marked when CISA's KEV catalog lists them as exploited, outdated versions, updates by button.
+- On Windows, a read-only security inventory - shared .NET runtimes and who uses them, OpenSSL libraries with
+  owner and users - and the check of a vulnerability scanner's findings with what fixes them, as a command on the
+  host (`vordr-agent inventory`); the agent sends the inventory to the hub, which checks the findings list an approved
+  client hands it against it and shows the result in the host view.
 - Appliances without an agent of their own (firewall, NAS) through a proxy agent: firmware reports and configuration
   backups.
 - In Home Assistant one device per host with update entities, sensors and buttons; problems as repairs and as events
@@ -39,7 +43,8 @@ an approved client and creates one device per host, with its update sources and 
   fixed lists, and a quote checked against the log; host names and addresses replaced before sending, advice only.
 
 Design documents: [design/architecture.md](design/architecture.md),
-[design/ha-integration.md](design/ha-integration.md), [design/proxy-agent.md](design/proxy-agent.md).
+[design/ha-integration.md](design/ha-integration.md), [design/proxy-agent.md](design/proxy-agent.md),
+[design/security-findings.md](design/security-findings.md).
 Decisions: [docs/adr](docs/adr/README.md). Setup: [deploy/README.md](deploy/README.md).
 Contributing: [AGENTS.md](AGENTS.md). Vulnerabilities: [SECURITY.md](SECURITY.md).
 Every document except the ADRs and `AGENTS.md` also exists in German, as `*.de.md` beside it.
@@ -98,6 +103,7 @@ vordr-hub events <node> --since 24h             # events of a host in the last 2
 | `internal/source/winupdate` | Windows itself through Windows Update |
 | `internal/inventory` | pip, pipx and npm packages per location, outdated versions, updates |
 | `internal/images` | container images: inventory, comparison with the registry, rebuilds by button |
+| `internal/secinv` | Windows: shared .NET runtimes and their users, OpenSSL libraries, the check of security findings |
 | `internal/osv` | matching against the OSV data at the hub |
 | `internal/kev` | the CISA catalog of known exploited vulnerabilities, looked up at the hub |
 | `internal/versions` | order versions as their ecosystem does (PEP 440, SemVer, Debian, Alpine) |

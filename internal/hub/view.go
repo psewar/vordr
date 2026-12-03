@@ -158,6 +158,9 @@ func (s *Server) HostView(e Entry, now time.Time) wire.HostView {
 		}
 		v.Containers = s.Packages.Containers(e.Node) // outdated images are no problem: only reported (ADR-0113)
 	}
+	if s.Security != nil {
+		v.SecurityFindings = s.Security.View(e.Node) // only shown: a finding is no problem of the host's updates
+	}
 	if len(reasons) > 0 {
 		v.Problem = &wire.ProblemView{Reason: reasons[0], Reasons: reasons, CheckFailedCode: failedCode}
 	}

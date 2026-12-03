@@ -27,7 +27,8 @@ var hostFingerprintPattern = regexp.MustCompile(`^[0-9a-f]{64}$`)
 // haFeatures: what the hub accepts from this client beyond the base protocol, in every status it sends it, as the
 // client register has it now. agent_download for every client (the role is decided per request, ADR-0167);
 // approve_host only while hub.yaml allows it and the client is approved with its key and role admin (ADR-0192);
-// hold_release while the client is approved with its key and role operate or admin (ADR-0208).
+// hold_release while the client is approved with its key and role operate or admin (ADR-0208); findings for every
+// client while the hub keeps security inventories, the role decided per list as for agent_download (ADR-0216).
 func (s *Server) haFeatures(name, fingerprint string) []string {
 	features := []string{wire.FeatureAgentDownload}
 	c, ok := s.Clients.Get(name)
@@ -37,6 +38,9 @@ func (s *Server) haFeatures(name, fingerprint string) []string {
 	}
 	if approved && RoleAllowsReleaseHold(c.Role) {
 		features = append(features, wire.FeatureHoldRelease)
+	}
+	if s.Security != nil {
+		features = append(features, wire.FeatureFindings) // the role is decided per list: role_forbids
 	}
 	return features
 }

@@ -14,6 +14,9 @@
 //	                                                 announced FeatureInventory (hub 0.18.0 and later)
 //	hub   -> agent  ack         {job_id}             a final job_status is stored; only to an agent whose hello
 //	                                                 named its runs (ADR-0114)
+//	agent -> hub    system_inventory {format, host, ...}  the security inventory of a Windows host after every check;
+//	                                                 only to a hub whose status announced FeatureSystemInventory
+//	                                                 (design/security-findings.md 6, ADR-0216)
 package wire
 
 import (
@@ -23,6 +26,7 @@ import (
 	"github.com/psewar/vordr/internal/facts"
 	"github.com/psewar/vordr/internal/inventory"
 	"github.com/psewar/vordr/internal/protocol"
+	"github.com/psewar/vordr/internal/secinv"
 	"github.com/psewar/vordr/internal/source"
 )
 
@@ -51,6 +55,8 @@ const (
 	TVet       = "vet"        // agent -> hub: the plan of a pip/npm update, to be checked against OSV (11.4)
 	TVetResult = "vet_result" // hub -> agent: the signed answer, only to an agent that asked
 	TAck       = "ack"        // hub -> agent: a final job status is stored (ADR-0114)
+	// TSystemInventory: agent -> hub, the security inventory of a Windows host (SystemInventory).
+	TSystemInventory = "system_inventory"
 )
 
 // Vet asks the hub to vouch for the plan of a running pip/npm update (job_id), dependencies included.
@@ -92,7 +98,24 @@ const (
 	// FeatureRebootWindow: the hub takes PolicySummary.RebootWindow and RebootWindowOnly in the hello (ADR-0187).
 	// Announced in the challenge, like FeatureAck: an older hub refuses a hello with fields it does not know.
 	FeatureRebootWindow = "reboot_window"
+	// FeatureSystemInventory: the hub keeps the security inventory of Windows hosts and checks the findings lists of
+	// clients against it (ADR-0216). An agent sends system_inventory only to a hub that announced it.
+	FeatureSystemInventory = "system_inventory"
 )
+
+// SystemInventory is the security inventory of a Windows host (design/security-findings.md 3.1 and 6): the report of
+// `vordr-agent inventory` without a list, with what checking findings needs (secinv.Inventory). The hub refuses it
+// whole when it is larger than MaxSystemInventory or a field is out of its bound (internal/hub/secfindings.go,
+// ADR-0195), and keeps the host's last one.
+type SystemInventory struct {
+	T string `json:"t"`
+	secinv.Inventory
+}
+
+// MaxSystemInventory bounds one system_inventory message. An inventory has a few hundred products and packages and a
+// few dozen runtimes and libraries; the agent leaves out the applications, which the hub does not need, when it would
+// be larger, and sends nothing when it still is.
+const MaxSystemInventory = 1 << 20
 
 // Runs is what the agent knows about its runs, in the hello to a hub that announced FeatureAck in its challenge
 // (ADR-0114). The hub takes it as the fact and stops guessing from the disconnect. Absent: an agent before ADR-0114,

@@ -22,6 +22,7 @@ import (
 	"github.com/psewar/vordr/internal/policy"
 	"github.com/psewar/vordr/internal/protocol"
 	"github.com/psewar/vordr/internal/runner"
+	"github.com/psewar/vordr/internal/secinv"
 	"github.com/psewar/vordr/internal/source"
 	"github.com/psewar/vordr/internal/target"
 	"github.com/psewar/vordr/internal/wire"
@@ -47,6 +48,11 @@ func usage() {
                         asks the registry and lets pip/npm resolve, changes nothing, asks no hub
   packages --plan-deps <location>:<name>[,<name>...]   what refreshing these dependencies would install there
                         (ADR-0104: npm folders with a lock file); the hub would name them, here you do
+  inventory [--findings <file>] [--root <folder>]...
+                        Windows: print as JSON the shared .NET runtimes and the applications that use them, OpenSSL
+                        libraries with owner and users, and with a findings list (kind security-findings) the status
+                        of each finding for this host and what fixes it. Only reads, asks no hub. --root adds a
+                        folder with applications. Exit 0 printed, 2 refused (agent.yaml, list, not Windows)
   identity             show fingerprint and public key of this agent; creates the key pair on first use
   install --hub <wss-url> --hub-key <base64> [--node <name>] [--ca-file <path>]
           [--operator-key <base64> [--backup-operator-key <base64>]] [--replace-config "<reason>"]
@@ -74,7 +80,8 @@ func usage() {
 
 func main() {
 	cfgPath := policy.DefaultConfigPath
-	var verb, plan, planDeps, reason, job, exe, stray string
+	var verb, plan, planDeps, reason, job, exe, stray, findings string
+	var roots []string
 	refresh, replace, cfgSet := true, false, false
 	var ins installArgs
 	args := os.Args[1:]
@@ -104,6 +111,14 @@ func main() {
 		case args[i] == "--exe" && i+1 < len(args):
 			exe = args[i+1]
 			i++
+		case args[i] == "--findings" && i+1 < len(args):
+			findings = args[i+1]
+			i++
+		case strings.HasPrefix(args[i], "--findings="):
+			findings = strings.TrimPrefix(args[i], "--findings=")
+		case args[i] == "--root" && i+1 < len(args):
+			roots = append(roots, args[i+1])
+			i++
 		case ins.takeFlag(args, &i):
 		case verb == "" && !strings.HasPrefix(args[i], "-"):
 			verb = args[i]
@@ -117,8 +132,8 @@ func main() {
 		if stray != "" {
 			ins.note(stray + " does not belong to install")
 		}
-		if !refresh || plan != "" || planDeps != "" || job != "" || exe != "" {
-			ins.note("--no-refresh, --plan, --plan-deps, --job and --exe do not belong to install")
+		if !refresh || plan != "" || planDeps != "" || job != "" || exe != "" || findings != "" || len(roots) > 0 {
+			ins.note("--no-refresh, --plan, --plan-deps, --job, --exe, --findings and --root do not belong to install")
 		}
 		os.Exit(install(realHost(), ins))
 	}
@@ -141,6 +156,9 @@ func main() {
 	case (plan != "" || planDeps != "") && verb != "packages", plan != "" && planDeps != "":
 		fmt.Fprintln(os.Stderr, "--plan and --plan-deps belong to packages, one of them at a time")
 		os.Exit(2)
+	case (findings != "" || len(roots) > 0) && verb != "inventory":
+		fmt.Fprintln(os.Stderr, "--findings and --root belong to inventory")
+		os.Exit(2)
 	}
 	switch verb {
 	case "version":
@@ -153,6 +171,8 @@ func main() {
 		os.Exit(check(cfgPath, refresh))
 	case "packages":
 		os.Exit(packages(cfgPath, plan, planDeps))
+	case "inventory":
+		os.Exit(inventory(cfgPath, findings, roots))
 	case "run":
 		if asService() {
 			os.Exit(runService(cfgPath))
@@ -191,6 +211,9 @@ func loadPolicy(path string) (policy.Config, bool) {
 
 func checkConfig(path string) int {
 	cfg, issues, found, err := policy.Load(path)
+	if sys, ok := secinv.Local(); ok && err == nil && found {
+		issues = append(issues, cfg.RootIssues(sys.FixedDrive)...) // only Windows tells a drive's type
+	}
 	switch {
 	case err != nil:
 		fmt.Fprintf(os.Stderr, "config %s: %v\n", path, err)
@@ -575,6 +598,7 @@ func runAgentCtx(ctx context.Context, path string, toFile bool, onClient func(*a
 		client.Packages = agent.NewPackageUpdates(cfg.Packages)
 		client.Images = agent.NewImageUpdates(cfg) // ADR-0119: only with image:<project>/<service> in allowed_scopes
 	}
+	client.SecurityInventory = agent.SecurityInventory(cfg, version) // Windows only (ADR-0215)
 	updater, why := agent.NewSelfUpdate(cfg, path)
 	client.Updater = updater
 	if updater == nil && cfg.AgentUpdate.Enabled {
