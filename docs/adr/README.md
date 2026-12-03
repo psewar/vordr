@@ -253,4 +253,5 @@ Generated from the files by `python3 docs/adr/check_index.py --write`. `build.sh
 | [0217](0217-remedies-go-through-the-verbs-that-exist.md) | Remedies go through the verbs that exist; the report names the install scope, and some kinds stay with people | proposed | 2026-12-01 |
 | [0218](0218-a-remove-verb-for-unused-runtimes-and-orphaned-files-allowed-in-agent-yaml.md) | A verb `remove` for unused runtimes and orphaned files, allowed entry by entry in `agent.yaml` | proposed | 2026-12-01 |
 | [0219](0219-windows-update-names-the-cves-of-each-pending-update.md) | Windows Update names the CVEs of each pending update, and the agent says which update service the host uses | proposed | 2026-12-01 |
+| [0220](0220-a-failed-check-of-an-appliance-is-repeated-before-it-is-reported.md) | A failed check of an appliance is repeated before it is reported | accepted | 2026-12-03 |
 <!-- adr-index:end -->

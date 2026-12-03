@@ -20,9 +20,14 @@ const ConfigBackupSource = source.ConfigBackup
 
 // TargetChecker reports on an appliance through its driver (design/proxy-agent.md) and keeps its configuration
 // backup fresh (ADR-0090): with every check it exports again once the newest good export is older than maxAge less a
-// margin, so a daily check keeps it inside maxAge.
-func TargetChecker(d target.Driver, store target.Store, maxAge time.Duration, now func() time.Time) Checker {
-	return targetChecker{d: d, store: store, maxAge: maxAge, now: now}
+// margin, so a daily check keeps it inside maxAge. A check the device does not answer is tried again before it is
+// reported (ADR-0220); logf, if set, says so for each attempt.
+func TargetChecker(d target.Driver, store target.Store, maxAge time.Duration, now func() time.Time,
+	logf func(format string, args ...any)) Checker {
+	if logf == nil {
+		logf = func(string, ...any) {}
+	}
+	return targetChecker{d: d, store: store, maxAge: maxAge, now: now, logf: logf, wait: pauseFor}
 }
 
 type targetChecker struct {
@@ -30,14 +35,66 @@ type targetChecker struct {
 	store  target.Store
 	maxAge time.Duration
 	now    func() time.Time
+	logf   func(format string, args ...any)
+	// wait pauses between two attempts; false when ctx ended first. Tests replace it.
+	wait func(ctx context.Context, d time.Duration) bool
+}
+
+// How a check the device did not answer is tried again (ADR-0220): at most maxTargetAttempts attempts, with
+// targetRetryPauses between them. A refused login is tried again only maxRefusedRepeats times: devices count refused
+// logins and block the address after a few.
+const (
+	maxTargetAttempts = 3
+	maxRefusedRepeats = 1
+)
+
+var targetRetryPauses = [maxTargetAttempts - 1]time.Duration{30 * time.Second, 90 * time.Second}
+
+// pauseFor waits for d; false when ctx ended first.
+func pauseFor(ctx context.Context, d time.Duration) bool {
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-t.C:
+		return true
+	}
+}
+
+// checkDevice asks the device and tries again when it did not answer or refused the login (unreachable): what a
+// device looks like for a moment while it, or the network between, starts. Any other failure, and the last attempt's,
+// is the result; its detail then says how many attempts there were.
+func (c targetChecker) checkDevice(ctx context.Context) (target.Status, target.Result) {
+	refused := 0
+	for attempt := 1; ; attempt++ {
+		st, res := c.d.Check(ctx)
+		if res.OK() || !unreachable(res.Code) {
+			return st, res
+		}
+		if res.Code == protocol.CodeFailedTargetAuth {
+			refused++
+		}
+		if attempt == maxTargetAttempts || refused > maxRefusedRepeats {
+			if attempt > 1 {
+				res.Detail = fmt.Sprintf("%s (after %d attempts)", res.Detail, attempt)
+			}
+			return st, res
+		}
+		pause := targetRetryPauses[attempt-1]
+		c.logf("check of %s: %s (%s) - attempt %d, trying again in %s", c.d.Name(), res.Code, res.Detail, attempt, pause)
+		if !c.wait(ctx, pause) {
+			return st, res
+		}
+	}
 }
 
 // backupMargin: an export this much younger than max_age_h is still fresh enough; older ones are renewed.
 const backupMargin = 2 * time.Hour
 
 func (c targetChecker) Check(ctx context.Context) wire.Report {
-	at := c.now().UTC()
-	st, res := c.d.Check(ctx)
+	st, res := c.checkDevice(ctx)
+	at := c.now().UTC() // after the attempts: when the device was last asked
 	fw := source.Report{Source: c.d.Name(), CheckedAt: at, Facts: map[string]string{}}
 	for k, v := range st.Facts {
 		fw.Facts[k] = v

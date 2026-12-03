@@ -190,6 +190,12 @@ Fehlers, nie an seinem Text: Gerät nicht erreichbar → `precheck_repo_unreacha
 passt nicht (`failed_target_hostkey`), Sicherung
 gescheitert oder älter als `max_age_h` (`failed_config_backup`). Andere Fehler des Geräts: `failed_package_manager`.
 
+Eine Prüfung, auf die das Gerät nicht antwortet (`precheck_repo_unreachable`) oder deren Anmeldung es ablehnt
+(`failed_target_auth`), wird wiederholt, bevor sie gemeldet wird: nach 30 s und nach weiteren 90 s, eine abgelehnte
+Anmeldung nur einmal. Jeder Versuch steht mit dem Detail des Treibers im Log der Instanz; der Bericht einer Prüfung,
+die weiterhin scheitert, nennt die Zahl der Versuche
+([ADR-0220](../docs/adr/0220-a-failed-check-of-an-appliance-is-repeated-before-it-is-reported.md)).
+
 **Bericht einer Instanz:** zwei Quellen. Die Firmware unter dem Namen des Treibers (Fakten `model`, `self_update`,
 gerätespezifische wie `update_check`), daneben `config-backup` mit `config_backup_at` und `config_backup_sha256`. Ein
 Export wird erneuert, sobald der letzte älter ist als `max_age_h` weniger 2 Stunden; antwortet das Gerät gar nicht,

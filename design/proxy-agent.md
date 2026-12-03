@@ -183,6 +183,11 @@ account (`failed_target_auth`), certificate does not match fingerprint or name (
 not match (`failed_target_hostkey`), backup failed or older than `max_age_h` (`failed_config_backup`). Other errors of
 the device: `failed_package_manager`.
 
+A check the device does not answer (`precheck_repo_unreachable`) or whose login it refuses (`failed_target_auth`) is
+tried again before it is reported: after 30 s and after another 90 s, a refused login only once. Each attempt is in the
+instance's log with the driver's detail; the report of a check that still fails says how many attempts there were
+([ADR-0220](../docs/adr/0220-a-failed-check-of-an-appliance-is-repeated-before-it-is-reported.md)).
+
 **Report of an instance:** two sources. The firmware under the driver's name (facts `model`, `self_update`,
 device-specific ones such as `update_check`), next to it `config-backup` with `config_backup_at` and
 `config_backup_sha256`. An export is renewed as soon as the last one is older than `max_age_h` minus 2 hours; if the
