@@ -64,6 +64,13 @@ A pull request is complete when it contains, as far as they apply:
   - The integration's version is `VERSION` in `custom_components/vordr/const.py` and `version` in
     `custom_components/vordr/manifest.json`, kept in step.
   - Patch for fixes, minor for new behaviour while below 1.0.
+- **Go toolchain and modules.** A change that touches `go.mod` raises the `toolchain` line and the modules to their
+  newest release; `go list -m -u all` lists what is behind. A raise the gate does not pass stays out, and the pull
+  request says which and why ([ADR-0213](docs/adr/0213-the-go-toolchain-and-the-modules-are-raised-to-their-newest-release.md)).
+- **Workflow actions and test packages.** The same holds for the actions in `tools/github-actions/` (newest major
+  tag) and the packages in `ha/requirements_test.txt`. The test pin of `asyncssh` is the exception: it stays at the
+  version Home Assistant pins
+  ([ADR-0214](docs/adr/0214-the-workflow-actions-and-the-test-packages-are-raised-to-their-newest-release.md)).
 - **Documentation.**
   - The design documents in `design/` describe the new behaviour. They link to the ADRs instead of repeating the
     reasons.

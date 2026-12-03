@@ -245,4 +245,7 @@ Generated from the files by `python3 docs/adr/check_index.py --write`. `build.sh
 | [0209](0209-a-release-install-stays-running-until-the-updaters-last-stage.md) | A release install stays running until the updater's last stage | accepted | 2026-11-21 |
 | [0210](0210-the-hub-takes-the-system-from-each-check.md) | The hub takes the system from each check | accepted | 2026-11-21 |
 | [0211](0211-the-repair-of-vulnerable-packages-refreshes-dependencies.md) | The repair of vulnerable packages refreshes dependencies | accepted | 2026-12-02 |
+| [0212](0212-the-websocket-library-is-pinned-to-the-commit-that-fixes-the-mask-key.md) | The WebSocket library is pinned to the commit that fixes the mask key | accepted | 2026-12-03 |
+| [0213](0213-the-go-toolchain-and-the-modules-are-raised-to-their-newest-release.md) | The Go toolchain and the modules are raised to their newest release | accepted | 2026-12-03 |
+| [0214](0214-the-workflow-actions-and-the-test-packages-are-raised-to-their-newest-release.md) | The workflow actions and the test packages are raised to their newest release | accepted | 2026-12-03 |
 <!-- adr-index:end -->
