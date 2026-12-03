@@ -1,6 +1,7 @@
 """Repairs with a fix: the reboot a host needs (ADR-0132), installing again after a kept failed install (ADR-0148),
 installing updates pending too long that a button takes (ADR-0203), holding a release a host offers only in another
-branch (ADR-0208), installing one of Home Assistant's own updates
+branch (ADR-0208), refreshing dependencies with a known vulnerability (ADR-0211), installing one of Home Assistant's
+own updates
 again, at once, after its install failed (ADR-0165, ADR-0182), and approving a waiting host where the hub allows it
 (ADR-0192)."""
 
@@ -18,6 +19,7 @@ from .coordinator import (
     BACKUP_REFUSALS,
     FINGERPRINT_PATTERN,
     HOLD_RELEASE_KIND,
+    REFRESH_DEPS_KIND,
     STALE_INSTALL_KIND,
     VordrCoordinator,
     failed_install,
@@ -26,6 +28,8 @@ from .coordinator import (
     problem_reasons,
     reboot_held,
     reboot_required,
+    refresh_names,
+    refresh_packages,
     refusal,
     stale_hold_release,
     stale_install_command,
@@ -185,6 +189,35 @@ class StaleInstallFlow(_HostFlow):
 
     def _command(self, host: dict[str, Any]) -> str:
         return stale_install_command(host.get("problem"), host)
+
+
+class RefreshDependenciesFlow(_HostFlow):
+    """Refresh the dependencies of one location that have a known vulnerability (ADR-0211): the command of the service
+    vordr.refresh_dependencies for the location the repair names, while the hub says a refresh reaches a finding there
+    and offers the refresh. A run that raises them ends the problem, and with it the repair; findings a refresh does
+    not reach, and those of another location, keep it."""
+
+    # An install job like the stale repair's: sent without a reason, the hub gives it one outside the window where the
+    # agent takes it (ADR-0109), else outside_window; the backup check and the minimum interval hold it too.
+    refusals = StaleInstallFlow.refusals
+
+    def __init__(self, entry_id: str, node: str, location: str) -> None:
+        super().__init__(entry_id, node)
+        self._location = location
+
+    def _shown(self, host: dict[str, Any] | None) -> dict[str, str]:
+        return refresh_names(host, self._location)
+
+    def _still(self, host: dict[str, Any]) -> str:
+        problem = host.get("problem")
+        if not problem or "vulnerable_package" not in problem_reasons(problem):
+            return "no_longer_needed"
+        if self._location not in refresh_packages(problem, host):
+            return "refresh_not_offered"
+        return ""
+
+    def _command(self, host: dict[str, Any]) -> str:
+        return f"refresh_deps:{self._location}"
 
 
 # ADR-0208: the hub's codes of hold_release besides ok, and the client's, that have their own text in the fix dialog
@@ -366,7 +399,8 @@ async def async_create_fix_flow(
     hass: HomeAssistant, issue_id: str, data: dict[str, str | int | float | None] | None
 ) -> RepairsFlow:
     """Home Assistant asks for the flow of a fixable repair: install_again_<node>, reboot_<node>, waiting_<node>,
-    problem_<node> while a button takes its stale updates, or ha_update_failed_<object id>."""
+    problem_<node> while a button takes its stale updates, its release can be held or a refresh reaches its vulnerable
+    packages, or ha_update_failed_<object id>."""
     data = data or {}
     if data.get("kind") == FIX_KIND:
         return HaUpdateRetryFlow(str(data.get("entry_id") or ""), str(data.get("entity_id") or ""))
@@ -377,6 +411,10 @@ async def async_create_fix_flow(
     if data.get("kind") == HOLD_RELEASE_KIND:
         return HoldReleaseFlow(
             str(data.get("entry_id") or ""), str(data.get("node") or ""), str(data.get("release") or "")
+        )
+    if data.get("kind") == REFRESH_DEPS_KIND:
+        return RefreshDependenciesFlow(
+            str(data.get("entry_id") or ""), str(data.get("node") or ""), str(data.get("location") or "")
         )
     flow = InstallAgainFlow if data.get("kind") == "install_again" else RebootFlow
     return flow(str(data.get("entry_id") or ""), str(data.get("node") or ""))

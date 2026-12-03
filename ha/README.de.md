@@ -81,6 +81,11 @@ Host wurde geprüft und hat nichts zu aktualisieren, z. B. als Template-Bedingun
   Zweig und stellt dieses Release zurück, damit endet das Problem, und das Release bleibt als ausstehend sichtbar. Ein
   neueres Release bringt den Hinweis zurück; `vordr-hub unhold <node>` auf der Leitstelle beendet die Zurückstellung
   ([ADR-0208](../docs/adr/0208-a-release-in-another-branch-can-be-held-from-home-assistant.md)).
+- Verwundbare Pakete, die ein Auffrischen der Abhängigkeiten eines Orts auf eine behobene Version heben kann, machen
+  ihren Reparaturhinweis behebbar: „Beheben“ startet dieses Auffrischen, wie der Dienst `vordr.refresh_dependencies`
+  es täte, für den Ort, den der Dialog nennt. Funde an einem anderen Ort bringen den Hinweis für diesen Ort zurück;
+  Funde, die einen anderen Weg brauchen, bleiben in einem Hinweis, der sie nennt
+  ([ADR-0211](../docs/adr/0211-the-repair-of-vulnerable-packages-refreshes-dependencies.md)).
 - Ein Host, der an der Leitstelle auf Freigabe wartet, steht als Reparaturhinweis (eine Warnung) mit dem Fingerprint,
   den die Leitstelle gesehen hat, und dem Befehl für die Leitstelle, `vordr-hub approve <node> --fingerprint <fp>`.
   Zuerst den Fingerprint mit `vordr-agent identity` auf dem Host vergleichen. Der Hinweis verschwindet, sobald der Host

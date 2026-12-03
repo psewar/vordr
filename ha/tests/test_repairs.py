@@ -1,10 +1,11 @@
 """The reboot repair (ADR-0132): from the first report, fixable where the hub offers the reboot, gone once the host no
 longer needs one; one repair for the long-pending reboot instead of two. The install-again repair (ADR-0148): a kept
 failed install is fixable where the hub offers the install, and gone with the failure. The stale repair (ADR-0203):
-updates pending too long that a button takes are fixable, and the fix sends that button's command. Each says why the
-hub refused its command, as the buttons do. The waiting-host repair (ADR-0157): a host waiting for approval names the
-command for the hub and goes once the hub decided; where the hub lets this Home Assistant approve hosts, its fix
-approves the host with the fingerprint read on the host (ADR-0192)."""
+updates pending too long that a button takes are fixable, and the fix sends that button's command. The refresh repair
+(ADR-0211): vulnerable packages a refresh of dependencies reaches are fixable, and the fix sends that refresh. Each
+says why the hub refused its command, as the buttons do. The waiting-host repair (ADR-0157): a host waiting for
+approval names the command for the hub and goes once the hub decided; where the hub lets this Home Assistant approve
+hosts, its fix approves the host with the fingerprint read on the host (ADR-0192)."""
 
 from __future__ import annotations
 
@@ -501,6 +502,178 @@ async def test_stale_install_refused_says_why(hass: HomeAssistant, fake_hub: Fak
     assert result["type"] is FlowResultType.ABORT and result["reason"] == "command_refused"
     assert result["description_placeholders"] == {"node": "h", "code": "queue_full"}
     assert [c["command"] for c in fake_hub.commands[-2:]] == ["install", "install"]
+    assert issue(hass, "problem_h").is_fixable
+
+
+VULNERABLE = {"reason": "vulnerable_package", "reasons": ["vulnerable_package"]}
+REFRESHES = {**INSTALLS, "dependency_refresh": ["app", "other"]}
+
+
+def finding(name: str, reach: str, location: str = "app", **over: Any) -> dict[str, Any]:
+    """A vulnerable finding as the hub sends it (ADR-0129)."""
+    return {"location": location, "name": name, "version": "1.0.0", "fixed_in": "1.0.1", "reach": reach, **over}
+
+
+def found(*findings: dict[str, Any]) -> dict[str, Any]:
+    return {"total": 10, "vulnerable": len(findings), "malicious": 0, "findings": list(findings)}
+
+
+def location_named(hass: HomeAssistant, issue_id: str) -> str | None:
+    """The location the repair names; None while there is no repair or it names none."""
+    made = issue(hass, issue_id)
+    return (made.translation_placeholders or {}).get("location") if made is not None else None
+
+
+async def test_repair_is_back_when_the_run_did_not_end_the_problem(
+    hass: HomeAssistant, fake_hub: FakeHub, entry: MockConfigEntry
+) -> None:
+    """Home Assistant removes a repair when its fix dialog is confirmed. A run that ends and leaves the problem as it
+    was brings the repair back, with its fix."""
+    one = found(finding("lib-a", "refresh"))
+    view = {"capabilities": REFRESHES, "problem": VULNERABLE, "packages": one}
+    fake_hub.hosts["h"] = host_view("h", **view)
+    await setup(hass, entry)
+    result = await confirm(hass, await start_fix(hass, "problem_h"))
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    await wait_until(lambda: issue(hass, "problem_h") is None)
+
+    run = {"job_id": "j1", "verb": "install", "scope": "deps:app", "by": "ha:test"}
+    await fake_hub.push_host(host_view("h", **view, last_run={**run, "state": "running"}))
+    await hass.async_block_till_done()
+    assert issue(hass, "problem_h") is None  # still running: nothing to say yet
+    await fake_hub.push_host(host_view("h", **view, last_run={**run, "state": "ok"}))
+    await wait_until(lambda: issue(hass, "problem_h") is not None)
+    assert issue(hass, "problem_h").is_fixable and location_named(hass, "problem_h") == "app"
+
+
+async def test_vulnerable_repair_refreshes_the_dependencies(
+    hass: HomeAssistant, fake_hub: FakeHub, entry: MockConfigEntry
+) -> None:
+    """ADR-0211: vulnerable packages a refresh of a location's dependencies reaches make a fixable repair. Its dialog
+    names the location and those packages, not the ones that wait or need another way; its fix sends the refresh for
+    that location, as the service does, and the repair goes with the problem. The problem sensor keeps its text."""
+    packages = found(finding("lib-a", "refresh"), finding("lib-b", "held"), finding("lib-c", "refresh"))
+    fake_hub.hosts["h"] = host_view("h", capabilities=REFRESHES, problem=VULNERABLE, packages=packages)
+    await setup(hass, entry)
+    made = issue(hass, "problem_h")
+    assert made is not None and made.is_fixable and made.translation_key == "refresh_dependencies"
+    names = {"node": "h", "location": "app", "packages": "lib-a 1.0.0, lib-c 1.0.0"}
+    assert made.translation_placeholders == names
+    assert hass.states.get("binary_sensor.vordr_h_problem").attributes["next_step"] == "vulnerable_package"
+    flow = await start_fix(hass, "problem_h")
+    assert flow["description_placeholders"] == names
+    result = await confirm(hass, flow)
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert fake_hub.commands[-1]["command"] == "refresh_deps:app" and fake_hub.commands[-1]["node"] == "h"
+    assert "reason" not in fake_hub.commands[-1]  # the hub gives the reason outside the window
+    # The run raised them: the held finding makes no problem (ADR-0129), so the problem ends, and with it the repair.
+    await fake_hub.push_host(host_view("h", capabilities=REFRESHES, packages=found(finding("lib-b", "held"))))
+    await wait_until(lambda: issue(hass, "problem_h") is None)
+
+
+async def test_vulnerable_repair_refreshes_one_location_after_the_other(
+    hass: HomeAssistant, fake_hub: FakeHub, entry: MockConfigEntry
+) -> None:
+    """One run takes one location: the fix names and refreshes the first with such a finding, and once that is done
+    the repair is made again for the next. A finding that needs another way then leaves the repair without a fix,
+    naming it."""
+    by_hand = finding("lib-z", "by_hand")
+    both = found(finding("lib-a", "refresh", "other"), finding("lib-b", "refresh"), by_hand)
+    fake_hub.hosts["h"] = host_view("h", capabilities=REFRESHES, problem=VULNERABLE, packages=both)
+    await setup(hass, entry)
+    assert issue(hass, "problem_h").translation_placeholders["location"] == "other"
+    result = await confirm(hass, await start_fix(hass, "problem_h"))
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert fake_hub.commands[-1]["command"] == "refresh_deps:other"
+
+    rest = found(finding("lib-b", "refresh"), by_hand)
+    await fake_hub.push_host(host_view("h", capabilities=REFRESHES, problem=VULNERABLE, packages=rest))
+    await wait_until(lambda: location_named(hass, "problem_h") == "app")
+    result = await confirm(hass, await start_fix(hass, "problem_h"))
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert fake_hub.commands[-1]["command"] == "refresh_deps:app"
+
+    await fake_hub.push_host(host_view("h", capabilities=REFRESHES, problem=VULNERABLE, packages=found(by_hand)))
+    await wait_until(lambda: issue(hass, "problem_h") is not None)
+    left = issue(hass, "problem_h")
+    assert not left.is_fixable
+    assert left.translation_key == "problem_vulnerable_package"
+    assert left.translation_placeholders["packages"] == "lib-z 1.0.0 (app)"
+
+
+async def test_vulnerable_repair_without_a_fix(hass: HomeAssistant, fake_hub: FakeHub, entry: MockConfigEntry) -> None:
+    """No fix where the host offers no refresh for the finding's location, where no finding is one a refresh reaches,
+    where the hub names no reach (an older hub), where the finding is malicious, and where the problem has another
+    reason besides vulnerable_package: a refresh would not end it."""
+    one = found(finding("lib-a", "refresh"))
+    other = {"reason": "vulnerable_package", "reasons": ["vulnerable_package", "stale"]}
+    malicious = {"reason": "malicious_package", "reasons": ["malicious_package"]}
+    older = found({"location": "app", "name": "lib-a", "version": "1.0.0", "fixed_in": "1.0.1"})
+    bad = found(finding("lib-a", "refresh", malicious=True))
+    hosts = {
+        "none": host_view("none", capabilities=INSTALLS, problem=VULNERABLE, packages=one),
+        "elsewhere": host_view(
+            "elsewhere", capabilities={**INSTALLS, "dependency_refresh": ["other"]}, problem=VULNERABLE, packages=one
+        ),
+        "update": host_view(
+            "update", capabilities=REFRESHES, problem=VULNERABLE, packages=found(finding("lib-a", "update"))
+        ),
+        "older": host_view("older", capabilities=REFRESHES, problem=VULNERABLE, packages=older),
+        "both": host_view("both", capabilities=REFRESHES, problem=other, packages=one),
+        "bad": host_view("bad", capabilities=REFRESHES, problem=malicious, packages=bad),
+    }
+    fake_hub.hosts.update(hosts)
+    await setup(hass, entry)
+    for node in hosts:
+        made = issue(hass, f"problem_{node}")
+        assert made is not None and not made.is_fixable, node
+        assert made.translation_key != "refresh_dependencies", node
+
+
+async def test_refresh_checks_again_at_confirmation(
+    hass: HomeAssistant, fake_hub: FakeHub, entry: MockConfigEntry
+) -> None:
+    """Each change between opening and confirming has its own reason, and no command goes out: a refresh of the named
+    location reaches no finding any more, or the problem is gone."""
+    one = found(finding("lib-a", "refresh"))
+    fake_hub.hosts["h"] = host_view("h", capabilities=REFRESHES, problem=VULNERABLE, packages=one)
+    await setup(hass, entry)
+    sent = len(fake_hub.commands)
+
+    flow = await start_fix(hass, "problem_h")
+    elsewhere = found(finding("lib-a", "refresh", "other"))
+    await fake_hub.push_host(host_view("h", capabilities=REFRESHES, problem=VULNERABLE, packages=elsewhere))
+    await wait_until(lambda: location_named(hass, "problem_h") == "other")
+    result = await confirm(hass, flow)  # the dialog named "app": the other location is not refreshed unseen
+    assert result["type"] is FlowResultType.ABORT and result["reason"] == "refresh_not_offered"
+
+    flow = await start_fix(hass, "problem_h")
+    await fake_hub.push_host(host_view("h", capabilities=REFRESHES))
+    await wait_until(lambda: issue(hass, "problem_h") is None)
+    result = await confirm(hass, flow)
+    assert result["type"] is FlowResultType.ABORT and result["reason"] == "no_longer_needed"
+    assert len(fake_hub.commands) == sent
+
+
+async def test_refresh_refused_says_why(hass: HomeAssistant, fake_hub: FakeHub, entry: MockConfigEntry) -> None:
+    """A refusal by the hub says why, as for the other installs; any other code is named as it is. Every abort leaves
+    the repair and its fix."""
+    nxt = dt_util.utcnow().replace(microsecond=0) + timedelta(hours=5)
+    one = found(finding("lib-a", "refresh"))
+    view = {"capabilities": REFRESHES, "problem": VULNERABLE, "packages": one, "next_install": nxt.isoformat()}
+    fake_hub.hosts["h"] = host_view("h", **view)
+    await setup(hass, entry)
+
+    fake_hub.command_code = "rate_limited"
+    result = await confirm(hass, await start_fix(hass, "problem_h"))
+    assert result["type"] is FlowResultType.ABORT and result["reason"] == "command_refused_rate_limited"
+    assert result["description_placeholders"] == {"node": "h", "next": local_time(nxt)}
+
+    fake_hub.command_code = "not_allowed"
+    result = await confirm(hass, await start_fix(hass, "problem_h"))
+    assert result["type"] is FlowResultType.ABORT and result["reason"] == "command_refused"
+    assert result["description_placeholders"] == {"node": "h", "code": "not_allowed"}
+    assert [c["command"] for c in fake_hub.commands[-2:]] == ["refresh_deps:app", "refresh_deps:app"]
     assert issue(hass, "problem_h").is_fixable
 
 

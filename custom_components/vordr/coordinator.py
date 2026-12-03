@@ -33,7 +33,16 @@ from .const import (
 )
 from .ha_updates_installer import HaUpdatesInstaller
 from .ha_updates_tracker import HaUpdatesTracker
-from .texts import TEXT_KEYS, Texts, can_reboot, placeholders, problem_key, reboot_key, reboot_names
+from .texts import (
+    PACKAGES_NAMED,
+    TEXT_KEYS,
+    Texts,
+    can_reboot,
+    placeholders,
+    problem_key,
+    reboot_key,
+    reboot_names,
+)
 
 if TYPE_CHECKING:
     from homeassistant.config_entries import ConfigEntry
@@ -81,6 +90,8 @@ STALE_INSTALL_KIND = "stale_install"
 HOLD_RELEASE_KIND = "hold_release"
 # How much of the release's name the repair shows; the hub bounds it, this keeps the dialog readable.
 RELEASE_MAX = 64
+# ADR-0211: the kind and the text key of the problem repair while its fix refreshes dependencies with a finding.
+REFRESH_DEPS_KIND = "refresh_dependencies"
 
 
 def valid_reason(value: Any) -> str:
@@ -220,6 +231,40 @@ def stale_hold_release(problem: dict[str, Any] | None, host: dict[str, Any] | No
     if not isinstance(release, str) or not release or len(release) > RELEASE_MAX or not release.isprintable():
         return ""
     return release
+
+
+def refresh_packages(problem: dict[str, Any] | None, host: dict[str, Any] | None) -> dict[str, list[str]]:
+    """ADR-0211: what the fix of a vulnerable_package problem can refresh - for each location the hub offers the
+    refresh of dependencies for (capabilities.dependency_refresh, ADR-0104), the findings it says a refresh reaches
+    (reach "refresh", ADR-0129), as "name version", locations and findings in the hub's order. Empty where the fix does
+    not apply: the problem is not vulnerable_package alone, the hub names no reach (an older hub), or no finding is
+    one a refresh the host offers would reach."""
+    if not problem or problem_reasons(problem) != {"vulnerable_package"} or host is None:
+        return {}
+    offered = (host.get("capabilities") or {}).get("dependency_refresh") or []
+    found: dict[str, list[str]] = {}
+    for finding in (host.get("packages") or {}).get("findings") or []:
+        location = finding.get("location")
+        if finding.get("malicious") or finding.get("reach") != "refresh":
+            continue
+        if not isinstance(location, str) or location not in offered:
+            continue
+        found.setdefault(location, []).append(f"{finding.get('name')} {finding.get('version')}")
+    return found
+
+
+def refresh_location(problem: dict[str, Any] | None, host: dict[str, Any] | None) -> str:
+    """ADR-0211: the location the fix refreshes - one run takes one location, so the first with such a finding; the
+    repair stays for the next. Empty where the fix does not apply (refresh_packages)."""
+    return next(iter(refresh_packages(problem, host)), "")
+
+
+def refresh_names(host: dict[str, Any] | None, location: str) -> dict[str, str]:
+    """What the fix dialog of a refresh names: the location and the findings there a refresh reaches, at most
+    PACKAGES_NAMED of them; "?" for the findings while the host's state is not known right now or names none."""
+    named = refresh_packages((host or {}).get("problem"), host).get(location) or []
+    more = ", …" if len(named) > PACKAGES_NAMED else ""
+    return {"location": location or "?", "packages": (", ".join(named[:PACKAGES_NAMED]) + more) if named else "?"}
 
 
 def failed_install_names(host: dict[str, Any] | None) -> dict[str, str]:
@@ -435,6 +480,8 @@ class VordrCoordinator(DataUpdateCoordinator[VordrData]):
             text_key = (
                 f"{HOLD_RELEASE_KIND}:{stale_hold_release(problem, host)}"  # its fix holds this release (ADR-0208)
             )
+        elif text_key is not None and (location := refresh_location(problem, host)):
+            text_key = f"{REFRESH_DEPS_KIND}:{location}"  # its fix refreshes this location (ADR-0211)
         if changed or snapshot or carried != self._carried.get(node, False) or text_key != self._text_keys.get(node):
             # After a reconnect too: the hub's limits, which the repair names, may have changed. And when the
             # install-again repair starts or stops carrying the problem (capability or failed install changed), or the
@@ -472,6 +519,9 @@ class VordrCoordinator(DataUpdateCoordinator[VordrData]):
             self.ai.run_finished(node, run)  # a failed run: explained by AI if switched on, advice only
             if run.get("verb") == "reboot":  # the asked-for reboot ran: from now on the host's report decides
                 self._reboot_asked.pop(node, None)
+            # Home Assistant removes a repair once its fix dialog is confirmed. A run that ended without ending the
+            # problem changes nothing the checks above look at, so the repair is made again here (ADR-0211).
+            self._problem_issue(node, problem, limits, reboot, host)
         self._runs[node] = seen
         self._reboot_issue(node, host, problem)
 
@@ -593,6 +643,26 @@ class VordrCoordinator(DataUpdateCoordinator[VordrData]):
                     "node": node,
                     "kind": HOLD_RELEASE_KIND,
                     "release": release,
+                },
+            )
+            return
+        if location := refresh_location(problem, host):
+            # ADR-0211: vulnerable packages a refresh of a location's dependencies reaches - the fix sends that
+            # refresh, as the service vordr.refresh_dependencies would. Its text is in the fix dialog, as for
+            # stale_install; the problem sensor and event keep naming every finding with something to do.
+            ir.async_create_issue(
+                self.hass,
+                DOMAIN,
+                issue_id,
+                is_fixable=True,
+                severity=ir.IssueSeverity.WARNING,
+                translation_key=REFRESH_DEPS_KIND,
+                translation_placeholders={"node": node, **refresh_names(host, location)},
+                data={
+                    "entry_id": self.config_entry.entry_id,
+                    "node": node,
+                    "kind": REFRESH_DEPS_KIND,
+                    "location": location,
                 },
             )
             return

@@ -359,6 +359,23 @@ Aus, solange `hub.yaml` nicht `ha_approves_hosts: true` setzt; `check-config` ne
     `vordr-hub unhold <node>` beendet sie von Hand;
   - ohne das Feature (eine ältere Leitstelle, Rolle `observe`) oder das Release behält der Hinweis den Text von
     ADR-0207 ohne Beheben; einem geänderten Status folgt er sofort.
+- **Verwundbare Abhängigkeiten aus ihrem Reparaturhinweis auffrischen:** `problem_<node>` ist behebbar, mit dem Text
+  `refresh_dependencies`, solange sein Problem allein `vulnerable_package` ist und mindestens ein Fund die Reichweite
+  `refresh` hat, an einem Ort, für den die Leitstelle das Auffrischen anbietet (`capabilities.dependency_refresh`)
+  ([ADR-0211](../docs/adr/0211-the-repair-of-vulnerable-packages-refreshes-dependencies.md)):
+  - das Beheben nimmt einen Ort, den ersten mit einem solchen Fund; sein Dialog nennt den Ort und die Funde dort, die
+    ein Auffrischen erreicht; „Beheben“ schickt `refresh_deps:<location>`, ohne Grund, wie der Dienst
+    `vordr.refresh_dependencies`; beim Bestätigen erneut geprüft (Verbindung, Host, Problem, derselbe Ort), jede Absage
+    mit eigenem Grund, und die Absagen der Leitstelle haben die Texte des Hinweises für zu lange liegende Updates;
+  - ein Lauf, der sie hebt, beendet ihren Teil des Problems; Funde an einem anderen Ort lassen den Hinweis mit diesem
+    Ort neu entstehen, Funde mit anderer Reichweite lassen den Hinweis ohne Beheben stehen, der sie nennt;
+  - `next_step` des Problemsensors und `vordr_problem` behalten den Text von `vulnerable_package`; ohne `reach` (eine
+    ältere Leitstelle), ohne die Fähigkeit oder mit einem weiteren Grund neben `vulnerable_package` behält der Hinweis
+    seinen Text ohne Beheben.
+- **Ein Problemhinweis entsteht neu, wenn ein Lauf endet:** Home Assistant entfernt einen Reparaturhinweis, sobald
+  sein Dialog zum Beheben bestätigt ist. Erreicht der Lauf eines Hosts einen Endzustand, entsteht `problem_<node>` neu
+  aus dem Zustand des Hosts; ein Problem, das der Lauf nicht beendet hat, hat damit seinen Hinweis wieder, mit Beheben,
+  wo eines passt (ADR-0211).
 - **Wartender Host als Reparaturhinweis** `waiting_<node>`, solange die Leitstelle den Host als wartend auf Freigabe
   führt ([ADR-0157](../docs/adr/0157-a-waiting-host-is-a-repair-that-names-the-approval-command.md)):
   - eine Warnung: Ein neuer Host ist eine Nachricht, kein Alarm;

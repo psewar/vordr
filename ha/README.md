@@ -80,6 +80,11 @@ was checked and has nothing to update, e.g. as a template condition
   problem ends while it stays visible as pending. A newer release brings the hint back; `vordr-hub unhold <node>` on
   the hub ends the hold
   ([ADR-0208](../docs/adr/0208-a-release-in-another-branch-can-be-held-from-home-assistant.md)).
+- Vulnerable packages that a refresh of a location's dependencies can raise to a fixed version make their repair hint
+  fixable: "Fix" starts that refresh, as the service `vordr.refresh_dependencies` would, for the location the dialog
+  names. Findings in another location bring the hint back for that location; findings that need another way stay in a
+  hint that names them
+  ([ADR-0211](../docs/adr/0211-the-repair-of-vulnerable-packages-refreshes-dependencies.md)).
 - A host waiting for approval at the hub shows up as a repair hint (a warning) with the fingerprint the hub saw and the
   command for the hub, `vordr-hub approve <node> --fingerprint <fp>`. Compare the fingerprint with
   `vordr-agent identity` on the host first. The hint goes once the host is approved, rejected or forgotten

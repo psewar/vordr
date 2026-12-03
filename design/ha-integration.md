@@ -342,6 +342,22 @@ Off unless `hub.yaml` sets `ha_approves_hosts: true`; `check-config` names it ei
     installed), and the repair comes back with the next stale problem; `vordr-hub unhold <node>` ends it by hand;
   - without the feature (an older hub, role `observe`) or the release, the repair keeps the text of ADR-0207 without a
     fix; it follows a changed status at once.
+- **Refreshing vulnerable dependencies from their repair:** `problem_<node>` is fixable, with the text
+  `refresh_dependencies`, while its problem is `vulnerable_package` alone and at least one finding has reach `refresh`
+  in a location the hub offers the refresh for (`capabilities.dependency_refresh`)
+  ([ADR-0211](../docs/adr/0211-the-repair-of-vulnerable-packages-refreshes-dependencies.md)):
+  - the fix takes one location, the first with such a finding; its dialog names the location and the findings there a
+    refresh reaches; "Fix" sends `refresh_deps:<location>`, without a reason, as the service
+    `vordr.refresh_dependencies` does; on confirming it is checked again (connection, host, problem, the same
+    location), each refusal with its own reason, and the hub's refusals have the texts of the stale repair;
+  - a run that raises them ends their part of the problem; findings in another location make the repair again with
+    that location, findings with another reach leave the repair without a fix, naming them;
+  - the problem sensor's `next_step` and `vordr_problem` keep the `vulnerable_package` text; without `reach` (an older
+    hub), without the capability, or with another reason besides `vulnerable_package`, the repair keeps its text
+    without a fix.
+- **A problem repair is made again when a run ends:** Home Assistant removes a repair once its fix dialog is
+  confirmed. When a host's run reaches a final state, `problem_<node>` is made again from the host's state, so a
+  problem the run did not end has its repair back, with its fix where one applies (ADR-0211).
 - **Waiting host as a repair issue** `waiting_<node>` while the hub lists the host as waiting for approval
   ([ADR-0157](../docs/adr/0157-a-waiting-host-is-a-repair-that-names-the-approval-command.md)):
   - a warning: a new host is news, not an alarm;

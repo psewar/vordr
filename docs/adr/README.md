@@ -244,4 +244,5 @@ Generated from the files by `python3 docs/adr/check_index.py --write`. `build.sh
 | [0208](0208-a-release-in-another-branch-can-be-held-from-home-assistant.md) | A release in another branch can be held from Home Assistant | accepted | 2026-11-21 |
 | [0209](0209-a-release-install-stays-running-until-the-updaters-last-stage.md) | A release install stays running until the updater's last stage | accepted | 2026-11-21 |
 | [0210](0210-the-hub-takes-the-system-from-each-check.md) | The hub takes the system from each check | accepted | 2026-11-21 |
+| [0211](0211-the-repair-of-vulnerable-packages-refreshes-dependencies.md) | The repair of vulnerable packages refreshes dependencies | accepted | 2026-12-02 |
 <!-- adr-index:end -->

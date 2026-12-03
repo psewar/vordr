@@ -20,8 +20,10 @@ from custom_components.vordr import agent_install as ai, ai_explain as ax, ha_up
 from custom_components.vordr.const import CODES, DOMAIN, REASONS
 from custom_components.vordr.coordinator import (
     BACKUP_REFUSALS,
+    REFRESH_DEPS_KIND,
     STALE_INSTALL_KIND,
     reboot_held,
+    refresh_names,
     refusal,
     stale_install_names,
     waiting_hosts,
@@ -33,6 +35,7 @@ from custom_components.vordr.repairs import (
     FORM_INVALID,
     InstallAgainFlow,
     RebootFlow,
+    RefreshDependenciesFlow,
     StaleInstallFlow,
     approve_refusal,
 )
@@ -148,6 +151,7 @@ def test_repair_refusals_have_their_texts(lang: str) -> None:
         (RebootFlow, "reboot_required"),
         (InstallAgainFlow, "install_again"),
         (StaleInstallFlow, STALE_INSTALL_KIND),
+        (RefreshDependenciesFlow, REFRESH_DEPS_KIND),
     ):
         abort = LANGS[lang]["issues"][issue]["fix_flow"]["abort"]
         used = set()
@@ -180,6 +184,32 @@ def test_stale_install_texts(lang: str) -> None:
     again = LANGS[lang]["issues"]["install_again"]["fix_flow"]["abort"]
     assert {k for k in abort if k.startswith("command_refused")} == {
         k for k in again if k.startswith("command_refused")
+    }
+
+
+@pytest.mark.parametrize("lang", sorted(LANGS))
+def test_refresh_dependencies_texts(lang: str) -> None:
+    """ADR-0211: the fixable repair of vulnerable packages names the host in its title; its dialog names the location
+    and the packages the flow fills, and each reason the flow aborts with has its text, with no placeholder beyond the
+    host. The refusals of the hub read as those of the stale repair: the same install job."""
+    issue = LANGS[lang]["issues"][REFRESH_DEPS_KIND]
+    fields = {f for _, f, _, _ in string.Formatter().parse(issue["title"]) if f}
+    assert fields == {"node"}
+    names = {"node", *refresh_names(None, "")}
+    assert names == {"node", "location", "packages"}
+    confirm = issue["fix_flow"]["step"]["confirm"]
+    for text in confirm.values():
+        fields = {f for _, f, _, _ in string.Formatter().parse(text) if f}
+        assert fields <= names, fields
+    described = {f for _, f, _, _ in string.Formatter().parse(confirm["description"]) if f}
+    assert described == names
+    abort = issue["fix_flow"]["abort"]
+    for reason in ("hub_not_connected", "host_gone", "no_longer_needed", "refresh_not_offered"):
+        fields = {f for _, f, _, _ in string.Formatter().parse(abort[reason]) if f}
+        assert fields <= {"node"}, (reason, fields)
+    stale = LANGS[lang]["issues"][STALE_INSTALL_KIND]["fix_flow"]["abort"]
+    assert {k: v for k, v in abort.items() if k.startswith("command_refused")} == {
+        k: v for k, v in stale.items() if k.startswith("command_refused")
     }
 
 

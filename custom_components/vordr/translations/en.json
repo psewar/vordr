@@ -815,6 +815,36 @@
         }
       }
     },
+    "refresh_dependencies": {
+      "title": "Vördr: refresh vulnerable dependencies on {node}",
+      "fix_flow": {
+        "step": {
+          "confirm": {
+            "title": "Refresh the dependencies of {location} on {node}?",
+            "description": "Packages on {node} have known vulnerabilities according to OSV, and a refresh of the dependencies of {location} reaches a fixed version of these: {packages}. Refresh them now: Vördr asks the hub for the same run as the service vordr.refresh_dependencies, also outside the host's window, with the backup check and the minimum interval as always. The agent raises each within the ranges its dependents allow, and the hub checks the plan first. Once the run has raised them, they no longer count; findings a refresh of {location} does not reach keep the repair, which then names the next step."
+          }
+        },
+        "abort": {
+          "hub_not_connected": "Home Assistant is not connected to the Vördr hub right now. Try again once it is.",
+          "host_gone": "The hub no longer knows {node}.",
+          "no_longer_needed": "No vulnerable package on {node} waits for an update any more.",
+          "refresh_not_offered": "A refresh of these dependencies no longer reaches a finding on {node}, or another problem came along. The repair names the next step.",
+          "command_refused": "The hub refused the install on {node} (code {code}).",
+          "command_refused_role_forbids": "The hub refused the install on {node}: this Home Assistant may not start it - its role at the hub does not allow it (vordr-hub client-role).",
+          "command_refused_outside_window": "The hub refused the install on {node}: the host's window is closed, and its agent is too old to install outside it. Update the agent, or wait for the window.",
+          "command_refused_rate_limited": "The hub refused the install on {node}: its last run was less than its minimum interval (install.min_interval_h) ago. Possible again from {next}.",
+          "command_refused_backup_stale": "The hub refused the install on {node}: the last backup ({group}) is {age} h old, at most {max} h are allowed. Back up first, then install.",
+          "command_refused_backup_missing": "The hub refused the install on {node}: PBS has no backup in {group}.",
+          "command_refused_backup_unreachable": "The hub refused the install on {node}: Proxmox Backup Server does not answer, so the backup cannot be checked.",
+          "command_refused_backup_unmapped": "The hub refused the install on {node}: hub.yaml names no PBS group for this host (backup.guests).",
+          "command_refused_backup_host_unknown": "The hub refused the install on {node}: the backup before the install is made by {hypervisor}, and the hub does not know that host. Check before_install in hub.yaml.",
+          "command_refused_backup_host_not_approved": "The hub refused the install on {node}: the backup before the install is made by {hypervisor}, and its agent is not approved at the hub.",
+          "command_refused_backup_host_no_guest_backup": "The hub refused the install on {node}: the backup before the install is made by {hypervisor}, and its agent makes no backups: its agent.yaml has no guest_backup, or the agent is too old.",
+          "command_refused_backup_host_offline": "The hub refused the install on {node}: the backup before the install is made by {hypervisor}, and its agent is offline. Install once it is back.",
+          "command_refused_backup_host_unavailable": "The hub refused the install on {node}: the backup before the install is made by {hypervisor}, and its agent is not there (offline, not approved, or without guest_backup)."
+        }
+      }
+    },
     "hold_release": {
       "title": "Vördr: {node} offers {release} only in another branch",
       "fix_flow": {
