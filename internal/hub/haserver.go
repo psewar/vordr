@@ -13,6 +13,7 @@ import (
 
 	"github.com/psewar/vordr/internal/identity"
 	"github.com/psewar/vordr/internal/protocol"
+	"github.com/psewar/vordr/internal/secinv"
 	"github.com/psewar/vordr/internal/wire"
 )
 
@@ -225,6 +226,24 @@ func (s *Server) loopHA(sess *haSession) {
 			res := s.haHoldRelease(sess, h)
 			if sess.conn.Send(res) != nil || res.Code == string(AdminClientNotApproved) {
 				return // as with approve_host: a client that is not approved gets one answer (ADR-0208)
+			}
+		case wire.TFindings:
+			// The list stays raw until the client and the host are checked (takeFindings).
+			var f findingsMessage
+			ok := s.Security != nil && json.Unmarshal(raw, &f) == nil && requestIDPattern.MatchString(f.RequestID) &&
+				nodePattern.MatchString(f.Node)
+			var res wire.FindingsResult
+			if ok {
+				res, ok = s.takeFindings(sess, f.RequestID, f.Node, func() ([]secinv.Finding, bool, error) {
+					return decodeFindings(f.Findings)
+				})
+			}
+			if !ok {
+				s.Events.Log("", "ha_protocol_violation", map[string]any{"client": sess.name, "type": t})
+				return // without Security the hub never announced FeatureFindings
+			}
+			if sess.conn.Send(res) != nil || res.Code == string(AdminClientNotApproved) {
+				return // as with hold_release: a client that is not approved gets one answer
 			}
 		default:
 			s.Events.Log("", "ha_protocol_violation", map[string]any{"client": sess.name, "type": t})

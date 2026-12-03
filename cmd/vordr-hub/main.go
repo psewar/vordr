@@ -347,6 +347,9 @@ func run(cfg hub.Config) int {
 		go k.Run(context.Background(), srv.ViewsChanged)
 	}
 	go srv.Packages.Run(context.Background(), srv.ViewsChanged)
+	if srv.Security, err = hub.NewSecurityFindings(cfg.StateDir, time.Now, logger); err != nil {
+		return fail("security findings", err)
+	}
 
 	adminLn, err := hub.ListenAdmin(cfg.AdminSocket)
 	if err != nil {

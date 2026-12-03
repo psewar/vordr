@@ -27,6 +27,10 @@ darunter die Update-Quellen und wichtigen Programme mit ihrem Stand.
 - Pakete von pip, pipx und npm sowie Container-Images: Bestand, bekannte Schwachstellen und Schadsoftware aus den
   OSV-Daten, wahlweise markiert, wenn der KEV-Katalog von CISA sie als ausgenutzt führt, veraltete Versionen,
   Aktualisieren per Knopf.
+- Unter Windows ein nur lesendes Sicherheitsinventar – Shared-.NET-Runtimes und wer sie braucht,
+  OpenSSL-Bibliotheken mit Besitzer und Nutzern – und die Prüfung der Funde eines Schwachstellen-Scanners mit dem,
+  was sie behebt, als Befehl am Host (`vordr-agent inventory`); der Agent schickt das Inventar an die Leitstelle, die
+  die Fundliste eines freigegebenen Clients damit abgleicht und das Ergebnis in der Host-Sicht zeigt.
 - Appliances ohne eigenen Agenten (Firewall, NAS) über einen Stellvertreter: Firmware melden, Konfiguration sichern.
 - In Home Assistant je Host ein Gerät mit Update-Entitäten, Sensoren und Knöpfen; Probleme als Reparaturhinweis und als
   Ereignis für Automationen.
@@ -43,7 +47,8 @@ darunter die Update-Quellen und wichtigen Programme mit ihrem Stand.
   ersetzt, nur als Rat.
 
 Entwürfe: [design/architecture.de.md](design/architecture.de.md),
-[design/ha-integration.de.md](design/ha-integration.de.md), [design/proxy-agent.de.md](design/proxy-agent.de.md).
+[design/ha-integration.de.md](design/ha-integration.de.md), [design/proxy-agent.de.md](design/proxy-agent.de.md),
+[design/security-findings.de.md](design/security-findings.de.md).
 Entscheidungen (englisch): [docs/adr](docs/adr/README.md). Einrichten: [deploy/README.de.md](deploy/README.de.md).
 Mitarbeit (englisch): [AGENTS.md](AGENTS.md). Sicherheitslücken: [SECURITY.de.md](SECURITY.de.md).
 
@@ -102,6 +107,7 @@ vordr-hub events <node> --since 24h             # Ereignisse eines Hosts der let
 | `internal/source/winupdate` | Windows selbst über Windows Update |
 | `internal/inventory` | Pakete von pip, pipx und npm je Ort, veraltete Versionen, Aktualisieren |
 | `internal/images` | Container-Images: Bestand, Vergleich mit der Registry, Neubauten per Knopf |
+| `internal/secinv` | Windows: Shared-.NET-Runtimes und wer sie braucht, OpenSSL-Bibliotheken, die Prüfung von Sicherheitsfunden |
 | `internal/osv` | Abgleich mit den OSV-Daten an der Leitstelle |
 | `internal/kev` | der CISA-Katalog der bekannt ausgenutzten Schwachstellen, nachgeschlagen an der Leitstelle |
 | `internal/versions` | Versionen ordnen wie ihr Ökosystem (PEP 440, SemVer, Debian, Alpine) |

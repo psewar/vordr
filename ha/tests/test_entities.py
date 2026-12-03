@@ -1334,3 +1334,35 @@ async def test_security_fix_counts_as_ready(hass: HomeAssistant, fake_hub: FakeH
     state = hass.states.get("update.vordr_golf_packages_npm_global")
     assert state.state == STATE_ON and state.attributes["latest_version"] == "1 outdated, 1 ready"
     assert state.attributes["release_summary"] == "lib-d 2.8.0 → 2.9.1 (security fix, shorter minimum age)"
+
+
+async def test_a_host_view_field_the_integration_does_not_know(
+    hass: HomeAssistant, fake_hub: FakeHub, entry: MockConfigEntry
+) -> None:
+    """A hub adds fields to the host view within its protocol (security_findings, ADR-0216): the integration takes the
+    view and shows what it knows, the same as without them."""
+    findings = {
+        "list_at": "2026-12-02T07:30:00Z",
+        "inventory_at": "2026-12-02T07:41:12Z",
+        "counts": {"present": 1, "fixed": 0, "not-found": 0, "unknown": 0},
+        "findings": [
+            {
+                "software": "chrome",
+                "vendor": "google",
+                "version": "158.0.8127.37",
+                "cveCount": 6,
+                "taskIds": ["t1"],
+                "status": "present",
+                "product": {"name": "Google Chrome", "version": "158.0.8127.37", "source": "winget"},
+                "remedy": {"kind": "winget-upgrade", "automatable": True, "scope": "app:chrome", "detail": "x"},
+            }
+        ],
+        "runtimes": [],
+    }
+    fake_hub.hosts["golf"] = host_view("golf", security_findings=findings, field_of_a_newer_hub={"x": [1, None]})
+    await setup(hass, entry)
+    assert hass.states.get("update.vordr_golf_system").state == STATE_ON
+    assert hass.states.get("sensor.vordr_golf_pending_updates").state == "2"
+    assert hass.states.get("binary_sensor.vordr_golf_problem").state == STATE_OFF
+    await fake_hub.push_host(host_view("golf", pending=0, security=0, security_findings=findings))
+    await wait_until(lambda: hass.states.get("sensor.vordr_golf_pending_updates").state == "0")

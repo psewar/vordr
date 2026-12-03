@@ -55,6 +55,13 @@ func RoleAllowsReleaseHold(role string) bool {
 	return r == RoleOperate || r == RoleAdmin
 }
 
+// RoleAllowsFindings reports whether a client with role may hand the hub the findings list of a host (ADR-0216):
+// operate and admin. The list only changes the views; nothing of it reaches the host.
+func RoleAllowsFindings(role string) bool {
+	r := EffectiveRole(role)
+	return r == RoleOperate || r == RoleAdmin
+}
+
 // SetRole gives a client a role.
 func (r *ClientRegistry) SetRole(name, role string) AdminCode {
 	if !ValidRole(role) {

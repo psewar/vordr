@@ -82,7 +82,7 @@ JSON-Nachrichten über WebSocket, wie der Agenten-Tunnel; `protocol: 1` im Hello
 |---|---|---|
 | Hub → HA | `challenge` | Nonce |
 | HA → Hub | `hello` | `role: "ha"`, Name, öffentlicher Schlüssel, Signatur (Kontext `vordr/ha-hello/v1`), Integrationsversion, `protocol` |
-| Hub → HA | `status` | `pending_approval` / `approved` / `rejected` mit Grund; erneut bei Änderung und nach einem Rollenwechsel; `features`: was die Leitstelle über das Grundprotokoll hinaus annimmt (`agent_download`; `approve_host` nur, wo 5c es erlaubt; `hold_release` für die Rolle `operate` oder `admin`) |
+| Hub → HA | `status` | `pending_approval` / `approved` / `rejected` mit Grund; erneut bei Änderung und nach einem Rollenwechsel; `features`: was die Leitstelle über das Grundprotokoll hinaus annimmt (`agent_download`; `approve_host` nur, wo 5c es erlaubt; `hold_release` für die Rolle `operate` oder `admin`; `findings`, solange die Leitstelle Sicherheitsinventare hält) |
 | Hub → HA | `snapshot` | Leitstelle (Version, `protocol`, wartende Hosts) und alle Hosts als `HostView`; nach jeder Freigabe und jedem Verbindungsaufbau |
 | Hub → HA | `host` / `host_removed` | ein `HostView` bei jeder Änderung / Host vergessen oder abgelehnt |
 | Hub → HA | `hub` | Leitstellen-Zustand bei Änderung (wartende Hosts) |
@@ -94,12 +94,18 @@ JSON-Nachrichten über WebSocket, wie der Agenten-Tunnel; `protocol: 1` im Hello
 | Hub → HA | `approve_host_result` | `request_id`, `code` (`ok` = freigegeben, sonst warum nicht, 5c) |
 | HA → Hub | `hold_release` | `request_id`, `node`, `to`: das Release, das der Host nur in einem anderen Zweig anbietet (`other_branch`), zum Zurückstellen ([ADR-0208](../docs/adr/0208-a-release-in-another-branch-can-be-held-from-home-assistant.md)); nur an eine Leitstelle, deren `status` `hold_release` genannt hat |
 | Hub → HA | `hold_release_result` | `request_id`, `code` (`ok` = zurückgestellt; sonst warum nicht, z. B. `not_offered`, `role_forbids`) |
+| Client → Hub | `findings` | `request_id`, `node`, `findings`: die Fundliste eines Hosts, in der Form eines Funds aus [security-findings.de.md](security-findings.de.md) 4.1; ersetzt die letzte des Hosts, eine leere Liste löscht sie ([ADR-0216](../docs/adr/0216-findings-are-data-compared-with-the-inventory-never-a-path-to-act-on.md)); nur an eine Leitstelle, deren `status` `findings` genannt hat |
+| Hub → Client | `findings_result` | `request_id`, `code` (`ok` = behalten und abgeglichen; `role_forbids` unter der Rolle `operate`, `unknown_node` für einen nicht freigegebenen Host, `bad_request` ausserhalb der Grenzen: mehr als 500 Funde, mehr als 32 Pfade, 200 CVEs oder 32 Task-Ids in einem, ein Text oder Pfad über 1024 Zeichen, ein Steuerzeichen, leere Software oder Version, eine CVE-Id, die keine ist) |
 | beide | `heartbeat` | alle 30 s; 90 s Stille = Verbindung tot |
 
 `HostView` ist die transportneutrale Fassung des früheren MQTT-Zustands: Gerät (Name, Modell, Agent-Version),
 `online`, `problem` (Gründe, nächster Schritt), `pending`/`security`, `system` (installiert, neueste Version oder
 `null`), Neustartbedarf (`true`/`false`/`null` mit Grund, Paketen, beantworteten Signalen), `last_report`, `last_run`
-und `capabilities` (welche Knöpfe es geben darf: Verb angekündigt **und** von der Richtlinie erlaubt). Hier darf
+und `capabilities` (welche Knöpfe es geben darf: Verb angekündigt **und** von der Richtlinie erlaubt).
+`security_findings` fehlt, bis die Leitstelle die Liste eines Hosts und sein Sicherheitsinventar hat, und ist der
+Abgleich des einen mit dem anderen: `list_at`, `inventory_at`, `counts` je Status, die Funde mit Status, Produkt und
+Behebung (ohne Belege) und die .NET-Runtimes mit ihrer Bewertung ([security-findings.de.md](security-findings.de.md) 6).
+Ein Client übergeht Felder, die er nicht kennt. Hier darf
 `null` stehen – es ist unser Protokoll, die Integration macht daraus `None`.
 
 Verträgt die Integration die `protocol`-Version der Leitstelle nicht, verbindet sie sich nicht und meldet das als

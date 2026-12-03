@@ -150,8 +150,9 @@ TLS sichert die Vertraulichkeit. Das Vertrauen in Aufträge und Binaries hängt 
 |---|---|---|
 | einen Host übernommen | dessen Zustand fälschen | andere Hosts beeinflussen, Aufträge erzeugen |
 | den Stellvertreter-Container übernommen | die Geräte bedienen, deren Zugangsdaten er hält, und ihre Konfigurationssicherungen lesen ([proxy-agent.de.md](proxy-agent.de.md) 7); das Update des Herstellers auf der Firewall einreihen (ADR-0205) | einen Befehl auf die Firewall bringen (ein Auftrag trägt seine Art, den Namen eines Zusatzpakets und eine Kennung; der Wurzel-Job prüft ihn erneut), Pakete oder Quellen wählen |
-| den Hub übernommen | den Bestand lesen; erlaubte Aufträge auslösen, mit einem Grund auch ausserhalb des Fensters (ADR-0087); die HA-Anzeige fälschen | Befehle oder Code auf Hosts bringen, Pakete wählen, Umfang erweitern, Neustartverbot oder Mindestabstand umgehen, Agent-Binaries tauschen |
+| den Hub übernommen | den Bestand lesen, auch welcher Windows-Host welchen Fund hat (ADR-0216); erlaubte Aufträge auslösen, mit einem Grund auch ausserhalb des Fensters (ADR-0087); die HA-Anzeige fälschen | Befehle oder Code auf Hosts bringen, Pakete wählen, Umfang erweitern, Neustartverbot oder Mindestabstand umgehen, Agent-Binaries tauschen |
 | ein freigegebenes Home Assistant | Prüfen und Installieren anstossen, mit Grund auch ausserhalb des Fensters, mit Rolle `admin` auch Neustarts (12) – über den Hub, also innerhalb der Richtlinien; mit Rolle `admin` die signierte Agent-Release für einen neuen Host holen, höchstens 4 Einmal-Downloads je 15 Minuten (10.4); wo `hub.yaml` `ha_approves_hosts` setzt, mit Rolle `admin` einen wartenden Host mit dem Fingerprint freigeben, den der Hub führt (10.1) | mehr als der Hub; eine Ablehnung aufheben, einen Host ablehnen oder vergessen, den Namen eines bekannten Hosts mit einem anderen Schlüssel übernehmen; einen Host neu starten, der es nicht braucht, erneut nach einem Neustart, der nicht gewirkt hat (ADR-0153), ausserhalb eines Fensters, das der Host geschlossen hält (ADR-0154), oder solange seine Leerlauf-Prüfung „beschäftigt“ sagt (ADR-0155) |
+| einen freigegebenen Client mit Rolle `operate` | der Leitstelle die Fundliste eines Hosts geben, was nur die Ansichten ändert ([security-findings.de.md](security-findings.de.md) 9) | einen Agenten etwas aus der Liste lesen, öffnen oder ausführen lassen |
 | das Netz (mitlesen, umlenken) | Verbindungen stören | Aufträge fälschen (Hub-Signatur), Binaries unterschieben (Betreiber-Signatur und SHA-256) |
 | den Betreiber-Schlüssel | Code auf alle Agenten bringen | – darum nie auf dem Hub; Rotation über einen neuen öffentlichen Schlüssel in der Agent-Konfiguration |
 
@@ -194,13 +195,15 @@ entfernen, beliebige Dienste neu starten.
 | `job_status` | angenommen oder abgelehnt mit Code, Phase, Fortschritt, Ergebnis (7.3) |
 | `heartbeat` | lebt, alle 30 s. Der Hub antwortet mit einem Heartbeat; 90 s Stille heisst auf beiden Seiten: Verbindung tot |
 | `inventory` | Pakete von pip, pipx und npm je Ort (11.2), nach jeder Prüfung; nur an einen Hub, dessen `status` das Merkmal `inventory` nennt |
+| `system_inventory` | das Sicherheitsinventar eines Windows-Hosts – .NET-Runtimes und ihre Nutzung, OpenSSL-Bibliotheken, die Deinstallationsliste, die Pakete von winget ([security-findings.de.md](security-findings.de.md) 6) – nach jeder Prüfung, die den Hub erreicht hat, im Hintergrund gelesen; nur an einen Hub, dessen `status` das Merkmal `system_inventory` nennt |
 
 Der Hub antwortet auf `hello` mit `status` (`pending_approval`, `approved` oder `rejected` mit Grund `bad_hello`,
 `key_mismatch`, `too_many_pending`, `rejected`) und schickt `status` erneut, sobald sich der Zustand ändert. Aufträge
 schickt er nur an freigegebene Hosts und nur mit Verben, die der Agent im `hello` genannt hat.
 
 **Merkmale der Leitstelle** (seit Leitstelle 0.18.0): Jeder `status` trägt `features`, die Nachrichtenarten, die diese
-Leitstelle über das Grundprotokoll hinaus annimmt (`inventory`, `vet`, `containers`, `image_contents`). Was das `hello`
+Leitstelle über das Grundprotokoll hinaus annimmt (`inventory`, `vet`, `containers`, `image_contents`,
+`system_inventory`). Was das `hello`
 darüber hinaus tragen darf, kündigt sie schon in der Challenge an, weil das Hello vor dem Status kommt: `ack` (10.2)
 und `reboot_window` (10.2,
 [ADR-0187](../docs/adr/0187-the-agent-reports-its-reboot-window-and-home-assistant-says-when-a-reboot-can-run.md)). Eine
@@ -258,6 +261,11 @@ Betriebsregel „Leitstelle vor Agent“ bleibt trotzdem.
 - Von einem Inventar mit mehr als 1024 Orten behält die Leitstelle die ersten; der Agent meldet nicht mehr und
   protokolliert, dass er mehr gefunden hat. Die ID eines Ortes darf bis 64 Zeichen haben; eine, die länger ist, als ein
   Umfang sie nimmt (32), wird gezeigt, bietet aber kein Update per Knopf.
+- Ein `system_inventory` wird ganz genommen oder ganz verworfen
+  ([ADR-0216](../docs/adr/0216-findings-are-data-compared-with-the-inventory-never-a-path-to-act-on.md)): höchstens
+  1 MiB, Format 1, jeder Text höchstens 4096 Bytes ohne Steuerzeichen, jede Liste höchstens 10 000 Einträge, jede Map
+  1024, jede Zahl ab 0. Jedes Feld ist nach seiner Art begrenzt, also auch eines, das ein neuerer Agent hinzufügt.
+  Verworfen behält der Host sein letztes Inventar und seine Verbindung; `system_inventory_refused` nennt das Feld.
 - Schlüssel - Zustände, Codes, Phasen, Gründe, Namen von Fakten - sind durch ihre Zeichen begrenzt, nicht durch die
   Werte, die diese Leitstelle kennt. Text hat keine Steuerzeichen. Wo der Agent eine Liste selbst kappt (Orte, Pakete je
   Ort und je Image, die Pakete der Zusammenfassung eines Laufs), nimmt die Leitstelle genau diese Grenze. Das ADR nennt
@@ -314,6 +322,7 @@ Update:
 ```
 vordr-agent check [--no-refresh] | identity | check-config | hub-check | version
 vordr-agent packages [--plan <ort>[/<name>] | --plan-deps <ort>:<name>[,<name>…]]   # 11.2, 11.4
+vordr-agent inventory [--findings <datei>] [--root <ordner>]...   # nur Windows, security-findings.de.md
 vordr-agent run                                                 # der Dienst selbst
 vordr-agent install --hub <wss-url> --hub-key <base64> [--node <name>] [--ca-file <pfad>]
     [--operator-key <base64> [--backup-operator-key <base64>]] [--replace-config "<grund>"]   # nur Linux (10.1)
@@ -330,6 +339,12 @@ je mit eigenem Grund, bevor sie etwas ändern.
 
 Installieren und Neustart kommen nur als signierter Auftrag der Leitstelle: aus HA, aus der Warteschlange oder von der
 Automatik (10.3), ausserhalb des Fensters mit Grund (6.4). Einen Befehl am Host dafür gibt es nicht.
+
+`inventory` gibt die Shared-.NET-Runtimes mit den Applikationen aus, die sie brauchen, OpenSSL-Bibliotheken mit
+Besitzer und Nutzern, und mit einer Fundliste den Status jedes Funds und den Install-Scope, der ihn behebt
+([security-findings.de.md](security-findings.de.md),
+[ADR-0215](../docs/adr/0215-the-agent-reads-a-security-inventory-of-windows-hosts-itself-in-go.md)). Sein Exit-Code:
+0 ausgegeben, 2 abgelehnt, bevor etwas gelesen wurde.
 
 ### 6.4 Läufe ausserhalb des Fensters
 
@@ -2063,6 +2078,13 @@ Aktualisieren von Compose-Diensten auf den Neubau ihres Tags per Knopf
   ein bekannter Host mit anderem Schlüssel wird abgewiesen, bis er mit `forget` entfernt ist. Das Register behält die
   Felder eines Hello, eines Berichts, eines Inventars und eines Auftragsstatus nur innerhalb ihrer Grenzen (6.2).
 - Prüft HA-Befehle gegen die gemeldete Richtlinie des Hosts, bevor er signiert.
+- **Sicherheitsfunde** von Windows-Hosts ([security-findings.de.md](security-findings.de.md) 6,
+  [ADR-0216](../docs/adr/0216-findings-are-data-compared-with-the-inventory-never-a-path-to-act-on.md)): Die Leitstelle
+  behält pro Host das letzte Sicherheitsinventar und die Fundliste, die ihr ein freigegebener Client mit Rolle
+  `operate` gegeben hat (`<state_dir>/security/<node>.json`), gleicht nach jedem neuen das eine mit dem anderen ab, mit
+  der Funktion von `vordr-agent inventory`, und zeigt das Ergebnis in der Host-Sicht (`security_findings`). Nichts von
+  der Liste erreicht den Agenten, und die Leitstelle liest nichts auf dem Host: Ein Pfad, den das Inventar nicht
+  abdeckt, bleibt `unknown`.
 - Meldet Problemfälle: Host stumm (`offline`), `stale`, wartende Freigaben, gescheiterte Agent-Updates.
 
 ## 13. Plattformen und Bau

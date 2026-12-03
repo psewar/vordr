@@ -3,6 +3,8 @@ package wire
 import (
 	"crypto/ed25519"
 	"time"
+
+	"github.com/psewar/vordr/internal/secinv"
 )
 
 // The Home Assistant side of the hub (design/ha-integration.md, section 5): JSON messages over a WebSocket at HAPath,
@@ -24,6 +26,8 @@ import (
 //	hub -> ha  approve_host_result {request_id, code}      ok = the waiting host is approved
 //	ha  -> hub hold_release    {request_id, node, to}      only to a hub whose status named FeatureHoldRelease
 //	hub -> ha  hold_release_result {request_id, code}      ok = the release in another branch is held
+//	ha  -> hub findings        {request_id, node, findings}  only to a hub whose status named FeatureFindings
+//	hub -> ha  findings_result {request_id, code}          ok = the hub keeps the list and checks it
 //	both       heartbeat       every HeartbeatInterval; the hub answers the client's
 const (
 	HAPath     = "/v1/ha"
@@ -42,6 +46,8 @@ const (
 	TApproveHostResult   = "approve_host_result"
 	THoldRelease         = "hold_release"
 	THoldReleaseResult   = "hold_release_result"
+	TFindings            = "findings"
+	TFindingsResult      = "findings_result"
 )
 
 // FeatureAgentDownload, in the status the hub sends a Home Assistant client: the hub answers agent_download
@@ -58,6 +64,11 @@ const FeatureApproveHost = "approve_host"
 // only in another branch (ADR-0208). Named while the client is approved with role operate or admin; a client sends
 // hold_release only while its last status named it.
 const FeatureHoldRelease = "hold_release"
+
+// FeatureFindings, in the status the hub sends a client: the hub takes the findings list of a host (ADR-0216). Named
+// to every client while the hub keeps security inventories; the role is decided per list, as for agent_download: a
+// client without role operate or admin gets role_forbids. A client sends findings only while its last status named it.
+const FeatureFindings = "findings"
 
 // ReasonProtocolMismatch: the client speaks another protocol version than the hub.
 const ReasonProtocolMismatch StatusReason = "protocol_mismatch"
@@ -198,3 +209,28 @@ type HoldReleaseResult struct {
 	RequestID string `json:"request_id"`
 	Code      string `json:"code"`
 }
+
+// Findings hands the hub the findings list of one host: what a vulnerability scanner outside Vördr reported for it, in
+// the form of secinv.Finding (design/security-findings.md 4.1 and 6). The hub keeps it, replacing the host's last
+// one, and checks it against the host's security inventory; an empty list drops the host's list. It is data only:
+// nothing of it reaches the agent (ADR-0216). Bounds: MaxSecurityFindings findings, each within FindingBounds; otherwise the
+// whole list is refused with bad_request.
+type Findings struct {
+	T         string           `json:"t"`
+	RequestID string           `json:"request_id"`
+	Node      string           `json:"node"`
+	Findings  []secinv.Finding `json:"findings"`
+}
+
+// FindingsResult answers Findings with a code: ok, or why the hub did not take the list.
+type FindingsResult struct {
+	T         string `json:"t"`
+	RequestID string `json:"request_id"`
+	Code      string `json:"code"`
+}
+
+// MaxSecurityFindings bounds the findings of one Findings message and of a host view.
+const MaxSecurityFindings = 500
+
+// FindingBounds bound each finding of a Findings message; texts and paths count characters.
+var FindingBounds = secinv.FindingBounds{Paths: 32, CVEs: 200, TaskIDs: 32, Text: 1024, Path: 1024, Chars: true}

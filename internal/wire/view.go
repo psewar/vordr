@@ -5,6 +5,7 @@ import (
 
 	"github.com/psewar/vordr/internal/inventory"
 	"github.com/psewar/vordr/internal/protocol"
+	"github.com/psewar/vordr/internal/secinv"
 )
 
 // HostView is the transport-neutral state of one approved host, as the hub sends it to Home Assistant
@@ -72,7 +73,68 @@ type HostView struct {
 	// Containers: the images of the running containers and what their registries say (ADR-0113); nil when the host
 	// does not report them (packages.containers off, or an agent before it).
 	Containers *ContainersView `json:"containers,omitempty"`
+	// SecurityFindings: the findings list a client handed the hub for this host, checked against the host's security
+	// inventory (ADR-0216); nil while the hub lacks either. Security above is the count of pending security updates,
+	// something else.
+	SecurityFindings *SecurityFindingsView `json:"security_findings,omitempty"`
 }
+
+// SecurityFindingsView is the hub's check of a host's findings list against its security inventory
+// (design/security-findings.md 6). A status is the hub's statement from the agent's data; it changes nothing on the
+// host. The evidence per path stays at the hub, as do the paths of runtimes and who installed them.
+type SecurityFindingsView struct {
+	ListAt      time.Time              `json:"list_at"`      // when the hub took the list
+	InventoryAt time.Time              `json:"inventory_at"` // when the hub took the inventory
+	Counts      SecurityFindingsCounts `json:"counts"`
+	// Findings: the list's findings in its order, at most MaxSecurityFindings.
+	Findings []SecurityFindingView `json:"findings"`
+	// Runtimes: the host's shared .NET runtimes with their assessment, at most MaxSecurityRuntimes.
+	Runtimes []SecurityRuntimeView `json:"runtimes"`
+	// Cut: the view was larger than MaxSecurityFindingsBytes - remedy texts are shortened, runtimes name fewer users,
+	// and the last findings may be left out, then the last runtimes. Counts are complete.
+	Cut bool `json:"cut,omitempty"`
+}
+
+// SecurityFindingsCounts: the findings per status.
+type SecurityFindingsCounts struct {
+	Present  int `json:"present"`
+	Fixed    int `json:"fixed"`
+	NotFound int `json:"not-found"`
+	Unknown  int `json:"unknown"`
+}
+
+// SecurityFindingView is secinv.FindingCheck without its evidence.
+type SecurityFindingView struct {
+	Software string          `json:"software"`
+	Vendor   string          `json:"vendor"`
+	Version  string          `json:"version"`
+	CVECount int             `json:"cveCount"`
+	TaskIDs  []string        `json:"taskIds"`
+	Status   string          `json:"status"`
+	Product  *secinv.Product `json:"product"`
+	Remedy   *secinv.Remedy  `json:"remedy"`
+}
+
+// SecurityRuntimeView is secinv.Runtime without its path, installers and unhosted applications, with at most
+// MaxSecurityRuntimeUsers entries in UsedBy and LoadedBy each.
+type SecurityRuntimeView struct {
+	Name         string   `json:"name"`
+	Version      string   `json:"version"`
+	Architecture string   `json:"architecture"`
+	Assessment   string   `json:"assessment"`
+	Support      string   `json:"support"`
+	SupportEnds  string   `json:"supportEnds,omitempty"`
+	UsedBy       []string `json:"usedBy"`
+	LoadedBy     []string `json:"loadedBy"`
+}
+
+// Caps of SecurityFindingsView. MaxSecurityFindingsBytes bounds its JSON: every host view goes to every client, and a
+// snapshot of all hosts must stay within MaxMessage.
+const (
+	MaxSecurityRuntimes      = 200
+	MaxSecurityRuntimeUsers  = 10
+	MaxSecurityFindingsBytes = 32 << 10
+)
 
 // ContainersView is the host's container location: only reported, Vördr does not update images (ADR-0113).
 type ContainersView struct {

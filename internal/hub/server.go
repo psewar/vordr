@@ -54,6 +54,9 @@ type Server struct {
 	// Packages: the hosts' pip/npm inventories and the OSV data they are matched against; nil: the hub does not
 	// announce FeatureInventory, and agents send none.
 	Packages *Packages
+	// Security: the security inventories of Windows hosts and the findings lists clients hand the hub (ADR-0216); nil:
+	// the hub announces neither FeatureSystemInventory nor FeatureFindings.
+	Security *SecurityFindings
 	// HAApprovesHosts: hub.yaml ha_approves_hosts; a Home Assistant client with role admin may approve a waiting host
 	// (ADR-0192, approvehost.go).
 	HAApprovesHosts bool
@@ -246,6 +249,9 @@ func (s *Server) login(conn *wire.Conn, remote string, agentNonce []byte) (*sess
 // features: what this hub accepts beyond the base protocol, told to every agent in its status.
 func (s *Server) features() []string {
 	f := []string{wire.FeatureAck}
+	if s.Security != nil {
+		f = append(f, wire.FeatureSystemInventory)
+	}
 	if s.Packages == nil {
 		return f
 	}
@@ -453,6 +459,39 @@ func (s *Server) loop(sess *session) {
 				s.Log.Printf("packages: %v", err)
 			}
 			s.Events.Log(sess.node, "inventory", inventoryFields(s.Packages.View(sess.node)))
+			s.changed(sess.node)
+		case wire.TSystemInventory:
+			if s.Security == nil {
+				s.Events.Log(sess.node, "protocol_violation", map[string]any{"type": t})
+				return // the hub never announced the feature
+			}
+			e, ok := s.Reg.Get(sess.node)
+			if !ok || e.State != wire.StateApproved {
+				continue
+			}
+			// Before anything of it is kept (ADR-0195): too large or a field out of its bound refuses it whole, and the
+			// host keeps its last one. The connection stays.
+			var msg wire.SystemInventory
+			bounds := newOutOfBounds()
+			switch {
+			case len(raw) > wire.MaxSystemInventory:
+				bounds.refuse("system_inventory", dropTooLong)
+			case json.Unmarshal(raw, &msg) != nil:
+				s.Events.Log(sess.node, "protocol_violation", map[string]any{"type": t})
+				return
+			default:
+				bounds = boundSystemInventory(&msg.Inventory)
+			}
+			s.logBounds(sess.node, e.Fingerprint, "system_inventory", bounds)
+			if !bounds.taken() {
+				continue
+			}
+			if err := s.Security.SetInventory(sess.node, msg.Inventory); err != nil {
+				s.Log.Printf("security findings: %v", err)
+			}
+			s.Events.Log(sess.node, "system_inventory", map[string]any{"runtimes": len(msg.Dotnet.Runtimes),
+				"openssl": len(msg.OpenSSL), "products": len(msg.Products), "winget": msg.Winget.State,
+				"warnings": msg.Warnings})
 			s.changed(sess.node)
 		default:
 			s.Events.Log(sess.node, "protocol_violation", map[string]any{"type": t})

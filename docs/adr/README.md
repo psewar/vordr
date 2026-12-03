@@ -248,4 +248,9 @@ Generated from the files by `python3 docs/adr/check_index.py --write`. `build.sh
 | [0212](0212-the-websocket-library-is-pinned-to-the-commit-that-fixes-the-mask-key.md) | The WebSocket library is pinned to the commit that fixes the mask key | accepted | 2026-12-03 |
 | [0213](0213-the-go-toolchain-and-the-modules-are-raised-to-their-newest-release.md) | The Go toolchain and the modules are raised to their newest release | accepted | 2026-12-03 |
 | [0214](0214-the-workflow-actions-and-the-test-packages-are-raised-to-their-newest-release.md) | The workflow actions and the test packages are raised to their newest release | accepted | 2026-12-03 |
+| [0215](0215-the-agent-reads-a-security-inventory-of-windows-hosts-itself-in-go.md) | The agent reads a security inventory of Windows hosts itself, in Go, first as a local command | proposed | 2026-12-01 |
+| [0216](0216-findings-are-data-compared-with-the-inventory-never-a-path-to-act-on.md) | Findings are data compared with the inventory, never a path to act on; through the hub they are matched there | proposed | 2026-12-01 |
+| [0217](0217-remedies-go-through-the-verbs-that-exist.md) | Remedies go through the verbs that exist; the report names the install scope, and some kinds stay with people | proposed | 2026-12-01 |
+| [0218](0218-a-remove-verb-for-unused-runtimes-and-orphaned-files-allowed-in-agent-yaml.md) | A verb `remove` for unused runtimes and orphaned files, allowed entry by entry in `agent.yaml` | proposed | 2026-12-01 |
+| [0219](0219-windows-update-names-the-cves-of-each-pending-update.md) | Windows Update names the CVEs of each pending update, and the agent says which update service the host uses | proposed | 2026-12-01 |
 <!-- adr-index:end -->

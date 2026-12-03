@@ -19,6 +19,7 @@ import (
 	"github.com/psewar/vordr/internal/identity"
 	"github.com/psewar/vordr/internal/policy"
 	"github.com/psewar/vordr/internal/protocol"
+	"github.com/psewar/vordr/internal/secinv"
 	"github.com/psewar/vordr/internal/source"
 	"github.com/psewar/vordr/internal/wire"
 )
@@ -63,6 +64,9 @@ type Client struct {
 	// Inventory reads the packages of pip, pipx and npm; sent after each check to a hub that accepts it. nil: off
 	// (packages.inventory: false). containers: the hub keeps container images (wire.FeatureContainers, ADR-0113).
 	Inventory func(ctx context.Context, w Wants) wire.Inventory
+	// SecurityInventory reads the security inventory of this Windows host; sent after each check that reached the
+	// hub, to a hub that announced wire.FeatureSystemInventory (ADR-0216). nil: not Windows.
+	SecurityInventory func(ctx context.Context) secinv.Inventory
 	// Packages: pip/npm updates by button (packages.update); nil when agent.yaml allows none.
 	Packages *PackageUpdates
 	// Images: Compose services moved to the rebuild of their tag by button (image:<project>/<service> in
@@ -93,6 +97,8 @@ type Client struct {
 	running     map[string]bool           // jobs being carried out now, named in the hello (ADR-0114)
 	rebooting   bool                      // this agent asked for the host's reboot; it reports the reboot after the boot
 	unsent      map[string]wire.JobStatus // final statuses without a journal that no session took (answer)
+	// secinvRunning: a search of the security inventory runs (startSecurityInventory); under stateMu.
+	secinvRunning bool
 }
 
 // setFeatures keeps what the hub announced in its status; a hub that announces nothing gets no newer messages.
@@ -407,6 +413,9 @@ func (c *Client) checkLocked(ctx context.Context, out messageSender) {
 			ImageContents: c.hubAccepts(wire.FeatureImageContents)})); err != nil {
 			c.Log.Printf("inventory not sent: %v", err)
 		}
+	}
+	if c.SecurityInventory != nil && c.hubAccepts(wire.FeatureSystemInventory) {
+		c.startSecurityInventory()
 	}
 }
 
