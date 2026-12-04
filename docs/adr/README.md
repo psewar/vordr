@@ -254,4 +254,5 @@ Generated from the files by `python3 docs/adr/check_index.py --write`. `build.sh
 | [0218](0218-a-remove-verb-for-unused-runtimes-and-orphaned-files-allowed-in-agent-yaml.md) | A verb `remove` for unused runtimes and orphaned files, allowed entry by entry in `agent.yaml` | proposed | 2026-12-01 |
 | [0219](0219-windows-update-names-the-cves-of-each-pending-update.md) | Windows Update names the CVEs of each pending update, and the agent says which update service the host uses | proposed | 2026-12-01 |
 | [0220](0220-a-failed-check-of-an-appliance-is-repeated-before-it-is-reported.md) | A failed check of an appliance is repeated before it is reported | accepted | 2026-12-03 |
+| [0221](0221-the-button-of-a-repair-names-what-it-does.md) | The button of a repair names what it does | proposed | 2026-12-04 |
 <!-- adr-index:end -->

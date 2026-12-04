@@ -97,6 +97,25 @@ def test_texts_pass_home_assistants_checks(lang: str) -> None:
     assert [path for path, text in texts(data) if text != text.strip() or re.search(r"'\{\w+\}'", text)] == []
 
 
+@pytest.mark.parametrize("lang", sorted(LANGS))
+def test_the_button_of_a_repair_names_what_it_does(lang: str) -> None:
+    """ADR-0221: every step of a repair's dialog labels its button itself. Without the label Home Assistant shows its
+    general "Submit" under a question like "Reboot now?", and the operator cannot tell that the button is the yes."""
+    general = {"submit", "absenden", "ok", "next", "weiter", "yes", "ja"}
+    steps = {
+        (key, step_id): step
+        for key, issue in LANGS[lang]["issues"].items()
+        for step_id, step in issue.get("fix_flow", {}).get("step", {}).items()
+    }
+    assert steps
+    assert [at for at, step in steps.items() if not step.get("submit")] == []
+    assert [at for at, step in steps.items() if step["submit"].lower() in general] == []
+    # Short enough for a button, and the same action has the same label: the three reasons for a reboot share one.
+    assert [at for at, step in steps.items() if len(step["submit"]) > 30] == []
+    reboot = {steps[key, "confirm"]["submit"] for key in REBOOT_FIXABLE}
+    assert len(reboot) == 1, reboot
+
+
 # The parts of a flow's texts (gen_data_entry_schema); a subentry flow also needs the name of its kind and the label of
 # its button, and has no title of its own (subentry_flow=True, flow_title=REMOVED).
 FLOW_KEYS = {"flow_title", "step", "error", "abort", "progress", "create_entry"}

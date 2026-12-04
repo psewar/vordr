@@ -682,7 +682,8 @@
         "step": {
           "confirm": {
             "title": "Reboot {node} now?",
-            "description": "Updates on {node} take full effect only after a reboot. Vördr asks the hub for the same reboot as the host's reboot button: the agent reboots only if it is still needed, and the host reports back once it is up again."
+            "description": "Updates on {node} take full effect only after a reboot. Vördr asks the hub for the same reboot as the host's reboot button: the agent reboots only if it is still needed, and the host reports back once it is up again.",
+            "submit": "Reboot"
           }
         },
         "abort": {
@@ -707,7 +708,8 @@
         "step": {
           "confirm": {
             "title": "Reboot {node} now?",
-            "description": "{node} still runs kernel {kernel_running}; kernel {kernel_newest} is installed and starts with the reboot. Vördr asks the hub for the same reboot as the host's reboot button: the agent reboots only if it is still needed, and the host reports back once it is up again."
+            "description": "{node} still runs kernel {kernel_running}; kernel {kernel_newest} is installed and starts with the reboot. Vördr asks the hub for the same reboot as the host's reboot button: the agent reboots only if it is still needed, and the host reports back once it is up again.",
+            "submit": "Reboot"
           }
         },
         "abort": {
@@ -728,7 +730,8 @@
         "step": {
           "confirm": {
             "title": "Reboot {node} now?",
-            "description": "On {node}, these services or programs still run libraries that updates have replaced: {services}. Restarting them would be enough; a reboot restarts all of them. Vördr asks the hub for the same reboot as the host's reboot button: the agent reboots only if it is still needed, and the host reports back once it is up again."
+            "description": "On {node}, these services or programs still run libraries that updates have replaced: {services}. Restarting them would be enough; a reboot restarts all of them. Vördr asks the hub for the same reboot as the host's reboot button: the agent reboots only if it is still needed, and the host reports back once it is up again.",
+            "submit": "Reboot"
           }
         },
         "abort": {
@@ -761,7 +764,8 @@
         "step": {
           "confirm": {
             "title": "Install again on {node}?",
-            "description": "The last install on {node} failed: {code} ({detail}). Vördr keeps the failure as a problem until an install goes through. Once the cause is fixed, for example by hand, install again: Vördr asks the hub for the same install as the host's install button, also outside its window. If it goes through, the problem and this repair are gone, even when nothing is left to install; if the cause is still there, it fails again and both stay."
+            "description": "The last install on {node} failed: {code} ({detail}). Vördr keeps the failure as a problem until an install goes through. Once the cause is fixed, for example by hand, install again: Vördr asks the hub for the same install as the host's install button, also outside its window. If it goes through, the problem and this repair are gone, even when nothing is left to install; if the cause is still there, it fails again and both stay.",
+            "submit": "Install again"
           }
         },
         "abort": {
@@ -791,7 +795,8 @@
         "step": {
           "confirm": {
             "title": "Install the pending updates on {node}?",
-            "description": "Updates have been pending on {node} for longer than the hub allows. The host's install button takes {installable} of its {pending} pending updates. Install them now: Vördr asks the hub for the same install as that button, also outside the host's window, with the backup check and the minimum interval as always. Once the run has installed them, the problem and this repair are gone; updates the button does not take stay pending."
+            "description": "Updates have been pending on {node} for longer than the hub allows. The host's install button takes {installable} of its {pending} pending updates. Install them now: Vördr asks the hub for the same install as that button, also outside the host's window, with the backup check and the minimum interval as always. Once the run has installed them, the problem and this repair are gone; updates the button does not take stay pending.",
+            "submit": "Install"
           }
         },
         "abort": {
@@ -821,7 +826,8 @@
         "step": {
           "confirm": {
             "title": "Refresh the dependencies of {location} on {node}?",
-            "description": "Packages on {node} have known vulnerabilities according to OSV, and a refresh of the dependencies of {location} reaches a fixed version of these: {packages}. Refresh them now: Vördr asks the hub for the same run as the service vordr.refresh_dependencies, also outside the host's window, with the backup check and the minimum interval as always. The agent raises each within the ranges its dependents allow, and the hub checks the plan first. Once the run has raised them, they no longer count; findings a refresh of {location} does not reach keep the repair, which then names the next step."
+            "description": "Packages on {node} have known vulnerabilities according to OSV, and a refresh of the dependencies of {location} reaches a fixed version of these: {packages}. Refresh them now: Vördr asks the hub for the same run as the service vordr.refresh_dependencies, also outside the host's window, with the backup check and the minimum interval as always. The agent raises each within the ranges its dependents allow, and the hub checks the plan first. Once the run has raised them, they no longer count; findings a refresh of {location} does not reach keep the repair, which then names the next step.",
+            "submit": "Refresh"
           }
         },
         "abort": {
@@ -851,7 +857,8 @@
         "step": {
           "confirm": {
             "title": "Stay on the current update branch of {node}?",
-            "description": "Updates have been pending on {node} for longer than the hub allows, and an install through Vördr takes none of them: the device offers {release} only in another branch of its updates, and Vördr installs only within the branch the device is set to.\n\nTo update, switch the update branch in the device's own settings.\n\nTo stay on the current branch for now, submit: the hub holds {release}. It stays pending, but no longer counts as pending too long, so the problem and this repair end. Once the device offers a newer release in the other branch, the repair comes back; on the hub, `vordr-hub unhold {node}` ends the hold."
+            "description": "Updates have been pending on {node} for longer than the hub allows, and an install through Vördr takes none of them: the device offers {release} only in another branch of its updates, and Vördr installs only within the branch the device is set to.\n\nTo update, switch the update branch in the device's own settings.\n\nTo stay on the current branch for now, submit: the hub holds {release}. It stays pending, but no longer counts as pending too long, so the problem and this repair end. Once the device offers a newer release in the other branch, the repair comes back; on the hub, `vordr-hub unhold {node}` ends the hold.",
+            "submit": "Stay on this branch"
           }
         },
         "abort": {
@@ -1072,7 +1079,8 @@
             },
             "data_description": {
               "fingerprint": "As `vordr-agent identity` prints it on the host: 64 hex digits. Spaces and upper case do not matter."
-            }
+            },
+            "submit": "Approve"
           }
         },
         "error": {
@@ -1102,7 +1110,8 @@
         "step": {
           "confirm": {
             "title": "Install {entity_id} again now?",
-            "description": "Vördr's install of {entity_id} from {from_version} to {to_version} failed on {at}: Home Assistant or the entity's integration refused it or reported an error (see the log). Vördr does not try this version again by itself; a newer version is tried in its window. Once the cause is fixed, confirm here: Vördr installs it at once, outside the window but under all its other rules, with the backup before it where one is needed; if another install is running or a rule stops it, it says why and installs nothing. You can also install it by hand. This repair goes once an install of it goes through, and comes back if the next try fails."
+            "description": "Vördr's install of {entity_id} from {from_version} to {to_version} failed on {at}: Home Assistant or the entity's integration refused it or reported an error (see the log). Vördr does not try this version again by itself; a newer version is tried in its window. Once the cause is fixed, confirm here: Vördr installs it at once, outside the window but under all its other rules, with the backup before it where one is needed; if another install is running or a rule stops it, it says why and installs nothing. You can also install it by hand. This repair goes once an install of it goes through, and comes back if the next try fails.",
+            "submit": "Install again"
           }
         },
         "abort": {
@@ -1123,7 +1132,8 @@
         "step": {
           "confirm": {
             "title": "Install {entity_id} again now?",
-            "description": "Vördr installed {entity_id} from {from_version} to {to_version}, but on {at} it still did not report {to_version}. Vördr does not try this version again by itself; a newer version is tried in its window. Once the cause is fixed, confirm here: Vördr installs it at once, outside the window but under all its other rules, with the backup before it where one is needed; if another install is running or a rule stops it, it says why and installs nothing. You can also install it by hand. This repair goes once an install of it goes through, and comes back if the next try fails."
+            "description": "Vördr installed {entity_id} from {from_version} to {to_version}, but on {at} it still did not report {to_version}. Vördr does not try this version again by itself; a newer version is tried in its window. Once the cause is fixed, confirm here: Vördr installs it at once, outside the window but under all its other rules, with the backup before it where one is needed; if another install is running or a rule stops it, it says why and installs nothing. You can also install it by hand. This repair goes once an install of it goes through, and comes back if the next try fails.",
+            "submit": "Install again"
           }
         },
         "abort": {
@@ -1144,7 +1154,8 @@
         "step": {
           "confirm": {
             "title": "Install {entity_id} again now?",
-            "description": "Vördr's install of {entity_id} from {from_version} to {to_version} did not end in time; Vördr stopped waiting on {at}. It may still be running: see the entity. Vördr does not try this version again by itself; a newer version is tried in its window. Once the cause is fixed, confirm here: Vördr installs it at once, outside the window but under all its other rules, with the backup before it where one is needed; if another install is running or a rule stops it, it says why and installs nothing. You can also install it by hand. This repair goes once an install of it goes through, and comes back if the next try fails."
+            "description": "Vördr's install of {entity_id} from {from_version} to {to_version} did not end in time; Vördr stopped waiting on {at}. It may still be running: see the entity. Vördr does not try this version again by itself; a newer version is tried in its window. Once the cause is fixed, confirm here: Vördr installs it at once, outside the window but under all its other rules, with the backup before it where one is needed; if another install is running or a rule stops it, it says why and installs nothing. You can also install it by hand. This repair goes once an install of it goes through, and comes back if the next try fails.",
+            "submit": "Install again"
           }
         },
         "abort": {

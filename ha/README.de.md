@@ -59,6 +59,9 @@ Host wurde geprüft und hat nichts zu aktualisieren, z. B. als Template-Bedingun
 - `message` ist der Text des Reparaturhinweises in jeder mitgelieferten Sprache, z. B.
   `{{ trigger.event.data.message.de }}`; leer, wenn es nichts zu sagen gibt (Problem beendet, Lauf `ok`).
 - Je Host-Problem ein Reparaturhinweis; er verschwindet mit dem Problem.
+- Wo ein Reparaturhinweis handeln kann, nennt der Knopf seines Dialogs, was er tut („Neu starten“, „Erneut
+  installieren“, „Freigeben“), nicht „Absenden“
+  ([ADR-0221](../docs/adr/0221-the-button-of-a-repair-names-what-it-does.md)).
 - Braucht ein Host einen Neustart, steht das ab der ersten Meldung unter den Reparaturhinweisen, bis er keinen mehr
   braucht. Wo Vördr neu starten darf, startet „Beheben“ den Neustart (wie der Neustart-Knopf); sonst sagt der Hinweis,
   dass von Hand neu zu starten ist. Nach `reboot_pending_after_days` der Leitstelle (Vorgabe 7) wird er zum Fehler und ersetzt den Problem-Hinweis `reboot_pending`

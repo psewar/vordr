@@ -682,7 +682,8 @@
         "step": {
           "confirm": {
             "title": "{node} jetzt neu starten?",
-            "description": "Updates auf {node} wirken erst nach einem Neustart vollständig. Vördr bittet die Leitstelle um denselben Neustart wie der Neustart-Knopf des Hosts: Der Agent startet nur neu, wenn es dann noch nötig ist, und der Host meldet sich zurück, sobald er wieder läuft."
+            "description": "Updates auf {node} wirken erst nach einem Neustart vollständig. Vördr bittet die Leitstelle um denselben Neustart wie der Neustart-Knopf des Hosts: Der Agent startet nur neu, wenn es dann noch nötig ist, und der Host meldet sich zurück, sobald er wieder läuft.",
+            "submit": "Neu starten"
           }
         },
         "abort": {
@@ -707,7 +708,8 @@
         "step": {
           "confirm": {
             "title": "{node} jetzt neu starten?",
-            "description": "{node} läuft noch mit Kernel {kernel_running}; installiert ist Kernel {kernel_newest}, der mit dem Neustart startet. Vördr bittet die Leitstelle um denselben Neustart wie der Neustart-Knopf des Hosts: Der Agent startet nur neu, wenn es dann noch nötig ist, und der Host meldet sich zurück, sobald er wieder läuft."
+            "description": "{node} läuft noch mit Kernel {kernel_running}; installiert ist Kernel {kernel_newest}, der mit dem Neustart startet. Vördr bittet die Leitstelle um denselben Neustart wie der Neustart-Knopf des Hosts: Der Agent startet nur neu, wenn es dann noch nötig ist, und der Host meldet sich zurück, sobald er wieder läuft.",
+            "submit": "Neu starten"
           }
         },
         "abort": {
@@ -728,7 +730,8 @@
         "step": {
           "confirm": {
             "title": "{node} jetzt neu starten?",
-            "description": "Auf {node} laufen diese Dienste oder Programme noch mit Bibliotheken, die Updates ersetzt haben: {services}. Sie neu zu starten würde genügen; ein Neustart des Hosts startet sie alle neu. Vördr bittet die Leitstelle um denselben Neustart wie der Neustart-Knopf des Hosts: Der Agent startet nur neu, wenn es dann noch nötig ist, und der Host meldet sich zurück, sobald er wieder läuft."
+            "description": "Auf {node} laufen diese Dienste oder Programme noch mit Bibliotheken, die Updates ersetzt haben: {services}. Sie neu zu starten würde genügen; ein Neustart des Hosts startet sie alle neu. Vördr bittet die Leitstelle um denselben Neustart wie der Neustart-Knopf des Hosts: Der Agent startet nur neu, wenn es dann noch nötig ist, und der Host meldet sich zurück, sobald er wieder läuft.",
+            "submit": "Neu starten"
           }
         },
         "abort": {
@@ -761,7 +764,8 @@
         "step": {
           "confirm": {
             "title": "Auf {node} erneut installieren?",
-            "description": "Der letzte Install auf {node} ist gescheitert: {code} ({detail}). Vördr hält den Fehlschlag als Problem fest, bis ein Install durchläuft. Ist die Ursache behoben, etwa von Hand, installiere erneut: Vördr bittet die Leitstelle um denselben Install wie der Installieren-Knopf des Hosts, auch ausserhalb seines Fensters. Läuft er durch, verschwinden das Problem und diese Reparatur, auch wenn nichts mehr zu installieren ist; besteht die Ursache noch, scheitert er wieder und beides bleibt."
+            "description": "Der letzte Install auf {node} ist gescheitert: {code} ({detail}). Vördr hält den Fehlschlag als Problem fest, bis ein Install durchläuft. Ist die Ursache behoben, etwa von Hand, installiere erneut: Vördr bittet die Leitstelle um denselben Install wie der Installieren-Knopf des Hosts, auch ausserhalb seines Fensters. Läuft er durch, verschwinden das Problem und diese Reparatur, auch wenn nichts mehr zu installieren ist; besteht die Ursache noch, scheitert er wieder und beides bleibt.",
+            "submit": "Erneut installieren"
           }
         },
         "abort": {
@@ -791,7 +795,8 @@
         "step": {
           "confirm": {
             "title": "Ausstehende Updates auf {node} installieren?",
-            "description": "Auf {node} liegen Updates länger, als die Leitstelle erlaubt. Der Installieren-Knopf des Hosts nimmt {installable} seiner {pending} ausstehenden Updates. Jetzt installieren: Vördr bittet die Leitstelle um denselben Install wie dieser Knopf, auch ausserhalb des Fensters des Hosts, mit Backup-Prüfung und Mindestabstand wie immer. Hat der Lauf sie installiert, verschwinden das Problem und diese Reparatur; Updates, die der Knopf nicht nimmt, bleiben ausstehend."
+            "description": "Auf {node} liegen Updates länger, als die Leitstelle erlaubt. Der Installieren-Knopf des Hosts nimmt {installable} seiner {pending} ausstehenden Updates. Jetzt installieren: Vördr bittet die Leitstelle um denselben Install wie dieser Knopf, auch ausserhalb des Fensters des Hosts, mit Backup-Prüfung und Mindestabstand wie immer. Hat der Lauf sie installiert, verschwinden das Problem und diese Reparatur; Updates, die der Knopf nicht nimmt, bleiben ausstehend.",
+            "submit": "Installieren"
           }
         },
         "abort": {
@@ -821,7 +826,8 @@
         "step": {
           "confirm": {
             "title": "Abhängigkeiten von {location} auf {node} auffrischen?",
-            "description": "Pakete auf {node} haben laut OSV bekannte Schwachstellen, und ein Auffrischen der Abhängigkeiten von {location} erreicht für diese eine behobene Version: {packages}. Jetzt auffrischen: Vördr bittet die Leitstelle um denselben Lauf wie der Dienst vordr.refresh_dependencies, auch ausserhalb des Fensters des Hosts, mit Backup-Prüfung und Mindestabstand wie immer. Der Agent hebt jede innerhalb dessen, was ihre Abnehmer erlauben, und die Leitstelle prüft den Plan vorher. Hat der Lauf sie gehoben, zählen sie nicht mehr; Funde, die ein Auffrischen von {location} nicht erreicht, lassen die Reparatur stehen, die dann den nächsten Schritt nennt."
+            "description": "Pakete auf {node} haben laut OSV bekannte Schwachstellen, und ein Auffrischen der Abhängigkeiten von {location} erreicht für diese eine behobene Version: {packages}. Jetzt auffrischen: Vördr bittet die Leitstelle um denselben Lauf wie der Dienst vordr.refresh_dependencies, auch ausserhalb des Fensters des Hosts, mit Backup-Prüfung und Mindestabstand wie immer. Der Agent hebt jede innerhalb dessen, was ihre Abnehmer erlauben, und die Leitstelle prüft den Plan vorher. Hat der Lauf sie gehoben, zählen sie nicht mehr; Funde, die ein Auffrischen von {location} nicht erreicht, lassen die Reparatur stehen, die dann den nächsten Schritt nennt.",
+            "submit": "Auffrischen"
           }
         },
         "abort": {
@@ -851,7 +857,8 @@
         "step": {
           "confirm": {
             "title": "Auf dem aktuellen Update-Zweig von {node} bleiben?",
-            "description": "Auf {node} liegen Updates länger, als die Leitstelle erlaubt, und ein Install über Vördr nimmt keines davon: Das Gerät bietet {release} nur in einem anderen Zweig seiner Updates an, und Vördr installiert nur innerhalb des Zweigs, auf den das Gerät eingestellt ist.\n\nZum Aktualisieren den Update-Zweig in den Einstellungen des Geräts wechseln.\n\nUm vorerst auf dem aktuellen Zweig zu bleiben, bestätigen: Die Leitstelle stellt {release} zurück. Es bleibt ausstehend, zählt aber nicht mehr als zu lange liegend, damit enden das Problem und diese Reparatur. Bietet das Gerät ein neueres Release im anderen Zweig an, kommt die Reparatur wieder; auf der Leitstelle beendet `vordr-hub unhold {node}` die Zurückstellung."
+            "description": "Auf {node} liegen Updates länger, als die Leitstelle erlaubt, und ein Install über Vördr nimmt keines davon: Das Gerät bietet {release} nur in einem anderen Zweig seiner Updates an, und Vördr installiert nur innerhalb des Zweigs, auf den das Gerät eingestellt ist.\n\nZum Aktualisieren den Update-Zweig in den Einstellungen des Geräts wechseln.\n\nUm vorerst auf dem aktuellen Zweig zu bleiben, bestätigen: Die Leitstelle stellt {release} zurück. Es bleibt ausstehend, zählt aber nicht mehr als zu lange liegend, damit enden das Problem und diese Reparatur. Bietet das Gerät ein neueres Release im anderen Zweig an, kommt die Reparatur wieder; auf der Leitstelle beendet `vordr-hub unhold {node}` die Zurückstellung.",
+            "submit": "Auf diesem Zweig bleiben"
           }
         },
         "abort": {
@@ -1072,7 +1079,8 @@
             },
             "data_description": {
               "fingerprint": "So, wie `vordr-agent identity` ihn auf dem Host ausgibt: 64 Hex-Ziffern. Leerzeichen und Grossbuchstaben spielen keine Rolle."
-            }
+            },
+            "submit": "Freigeben"
           }
         },
         "error": {
@@ -1102,7 +1110,8 @@
         "step": {
           "confirm": {
             "title": "{entity_id} jetzt erneut installieren?",
-            "description": "Die Installation von {entity_id} von {from_version} auf {to_version} durch Vördr ist am {at} gescheitert: Home Assistant oder die Integration der Entität hat sie abgelehnt oder einen Fehler gemeldet (siehe Log). Vördr versucht diese Version nicht von selbst wieder; eine neuere Version wird in ihrem Fenster versucht. Ist die Ursache behoben, hier bestätigen: Vördr installiert sofort, ausserhalb des Fensters, aber unter allen anderen Regeln, mit dem Backup davor, wo eines nötig ist; läuft gerade eine andere Installation oder hält eine Regel es auf, sagt es warum und installiert nichts. Von Hand installieren geht auch. Diese Reparatur verschwindet, sobald eine Installation durchläuft, und kommt wieder, wenn der nächste Versuch scheitert."
+            "description": "Die Installation von {entity_id} von {from_version} auf {to_version} durch Vördr ist am {at} gescheitert: Home Assistant oder die Integration der Entität hat sie abgelehnt oder einen Fehler gemeldet (siehe Log). Vördr versucht diese Version nicht von selbst wieder; eine neuere Version wird in ihrem Fenster versucht. Ist die Ursache behoben, hier bestätigen: Vördr installiert sofort, ausserhalb des Fensters, aber unter allen anderen Regeln, mit dem Backup davor, wo eines nötig ist; läuft gerade eine andere Installation oder hält eine Regel es auf, sagt es warum und installiert nichts. Von Hand installieren geht auch. Diese Reparatur verschwindet, sobald eine Installation durchläuft, und kommt wieder, wenn der nächste Versuch scheitert.",
+            "submit": "Erneut installieren"
           }
         },
         "abort": {
@@ -1123,7 +1132,8 @@
         "step": {
           "confirm": {
             "title": "{entity_id} jetzt erneut installieren?",
-            "description": "Vördr hat {entity_id} von {from_version} auf {to_version} installiert, aber am {at} meldete die Entität {to_version} noch immer nicht. Vördr versucht diese Version nicht von selbst wieder; eine neuere Version wird in ihrem Fenster versucht. Ist die Ursache behoben, hier bestätigen: Vördr installiert sofort, ausserhalb des Fensters, aber unter allen anderen Regeln, mit dem Backup davor, wo eines nötig ist; läuft gerade eine andere Installation oder hält eine Regel es auf, sagt es warum und installiert nichts. Von Hand installieren geht auch. Diese Reparatur verschwindet, sobald eine Installation durchläuft, und kommt wieder, wenn der nächste Versuch scheitert."
+            "description": "Vördr hat {entity_id} von {from_version} auf {to_version} installiert, aber am {at} meldete die Entität {to_version} noch immer nicht. Vördr versucht diese Version nicht von selbst wieder; eine neuere Version wird in ihrem Fenster versucht. Ist die Ursache behoben, hier bestätigen: Vördr installiert sofort, ausserhalb des Fensters, aber unter allen anderen Regeln, mit dem Backup davor, wo eines nötig ist; läuft gerade eine andere Installation oder hält eine Regel es auf, sagt es warum und installiert nichts. Von Hand installieren geht auch. Diese Reparatur verschwindet, sobald eine Installation durchläuft, und kommt wieder, wenn der nächste Versuch scheitert.",
+            "submit": "Erneut installieren"
           }
         },
         "abort": {
@@ -1144,7 +1154,8 @@
         "step": {
           "confirm": {
             "title": "{entity_id} jetzt erneut installieren?",
-            "description": "Die Installation von {entity_id} von {from_version} auf {to_version} durch Vördr ist nicht rechtzeitig fertig geworden; Vördr hat am {at} aufgehört zu warten. Vielleicht läuft sie noch: siehe die Entität. Vördr versucht diese Version nicht von selbst wieder; eine neuere Version wird in ihrem Fenster versucht. Ist die Ursache behoben, hier bestätigen: Vördr installiert sofort, ausserhalb des Fensters, aber unter allen anderen Regeln, mit dem Backup davor, wo eines nötig ist; läuft gerade eine andere Installation oder hält eine Regel es auf, sagt es warum und installiert nichts. Von Hand installieren geht auch. Diese Reparatur verschwindet, sobald eine Installation durchläuft, und kommt wieder, wenn der nächste Versuch scheitert."
+            "description": "Die Installation von {entity_id} von {from_version} auf {to_version} durch Vördr ist nicht rechtzeitig fertig geworden; Vördr hat am {at} aufgehört zu warten. Vielleicht läuft sie noch: siehe die Entität. Vördr versucht diese Version nicht von selbst wieder; eine neuere Version wird in ihrem Fenster versucht. Ist die Ursache behoben, hier bestätigen: Vördr installiert sofort, ausserhalb des Fensters, aber unter allen anderen Regeln, mit dem Backup davor, wo eines nötig ist; läuft gerade eine andere Installation oder hält eine Regel es auf, sagt es warum und installiert nichts. Von Hand installieren geht auch. Diese Reparatur verschwindet, sobald eine Installation durchläuft, und kommt wieder, wenn der nächste Versuch scheitert.",
+            "submit": "Erneut installieren"
           }
         },
         "abort": {

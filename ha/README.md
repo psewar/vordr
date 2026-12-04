@@ -57,6 +57,8 @@ was checked and has nothing to update, e.g. as a template condition
 - `message` is the text of the repair hint in every shipped language, e.g. `{{ trigger.event.data.message.en }}`;
   empty if there is nothing to say (problem ended, run `ok`).
 - One repair hint per host problem; it disappears with the problem.
+- Where a repair hint can act, the button of its dialog names what it does ("Reboot", "Install again", "Approve"),
+  not "Submit" ([ADR-0221](../docs/adr/0221-the-button-of-a-repair-names-what-it-does.md)).
 - If a host needs a reboot, that shows up among the repair hints from the first report until it no longer needs one.
   Where Vördr may reboot, "Fix" starts the reboot (like the reboot button); otherwise the hint says to reboot by hand.
   After `reboot_pending_after_days` of the hub (default 7) it becomes an error and replaces the problem hint
