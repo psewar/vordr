@@ -20,11 +20,18 @@ type renderedEvent struct {
 			SystemTime string `xml:"SystemTime,attr"`
 		} `xml:"TimeCreated"`
 		EventRecordID string `xml:"EventRecordID"`
+		Execution     struct {
+			ProcessID string `xml:"ProcessID,attr"`
+		} `xml:"Execution"`
+		Security struct {
+			UserID string `xml:"UserID,attr"`
+		} `xml:"Security"`
 	} `xml:"System"`
 	EventData *struct {
 		Data []struct {
 			Name  string `xml:"Name,attr"`
 			Value string `xml:",chardata"`
+			Raw   string `xml:",innerxml"`
 		} `xml:"Data"`
 	} `xml:"EventData"`
 	UserData *struct {
@@ -39,23 +46,24 @@ type element struct {
 }
 
 // parseEvent turns the XML that EvtRender gives for one event into the event the agent forwards. It refuses XML that
-// does not parse or lacks the event id, the record number or the time.
-func parseEvent(channel string, raw []byte) (detection.Event, bool) {
+// does not parse or lacks the event id, the record number or the time. The part is nil unless the event is one of a
+// PowerShell script block.
+func parseEvent(channel string, raw []byte) (detection.Event, *scriptPart, bool) {
 	var r renderedEvent
 	if xml.Unmarshal(raw, &r) != nil {
-		return detection.Event{}, false
+		return detection.Event{}, nil, false
 	}
 	id, err := strconv.Atoi(strings.TrimSpace(r.System.EventID))
 	if err != nil || id < 0 {
-		return detection.Event{}, false
+		return detection.Event{}, nil, false
 	}
 	record, err := strconv.ParseUint(strings.TrimSpace(r.System.EventRecordID), 10, 64)
 	if err != nil {
-		return detection.Event{}, false
+		return detection.Event{}, nil, false
 	}
 	created, err := time.Parse(time.RFC3339Nano, r.System.TimeCreated.SystemTime)
 	if err != nil {
-		return detection.Event{}, false
+		return detection.Event{}, nil, false
 	}
 	ev := detection.Event{
 		Channel:  channel,
@@ -84,7 +92,7 @@ func parseEvent(channel string, raw []byte) (detection.Event, bool) {
 	if len(f) > 0 {
 		ev.Fields = f
 	}
-	return ev, true
+	return ev, scriptPartOf(&r, ev), true
 }
 
 type fields map[string]string

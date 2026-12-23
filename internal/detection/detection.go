@@ -14,7 +14,17 @@ type Event struct {
 	Time     time.Time         `json:"time"`
 	Provider string            `json:"provider,omitempty"`
 	Fields   map[string]string `json:"fields,omitempty"`
+	// Script and User are set for a PowerShell script block that the agent read completely (ADR-0260). Script is the
+	// SHA-256 of the whole script, over all the events PowerShell splits it into; User is the SID it ran as.
+	Script string `json:"script,omitempty"`
+	User   string `json:"user,omitempty"`
 }
+
+// ScriptBlockChannel and ScriptBlockID: where PowerShell logs the scripts it runs.
+const (
+	ScriptBlockChannel = "Microsoft-Windows-PowerShell/Operational"
+	ScriptBlockID      = 4104
+)
 
 // ChannelState says whether the agent can read a channel of the catalog.
 type ChannelState string
@@ -51,7 +61,7 @@ var Catalog = []Query{
 		4728, 4732, 4738, 4740, 4756, 4768, 4769, 4771, 4776, 4781, 5140,
 	}},
 	{Channel: "System", IDs: []int{104, 7034, 7040, 7045}},
-	{Channel: "Microsoft-Windows-PowerShell/Operational", IDs: []int{4104}},
+	{Channel: ScriptBlockChannel, IDs: []int{ScriptBlockID}},
 	{Channel: "Windows PowerShell", IDs: []int{400, 403, 600, 800}},
 	{Channel: "Microsoft-Windows-Sysmon/Operational", IDs: []int{
 		1, 2, 6, 8, 9, 10, 11, 12, 13, 14, 15, 17, 18, 19, 20, 21, 23, 24, 25, 26, 27, 28, 29,
@@ -71,6 +81,8 @@ const (
 	MaxFieldLen         = 4096
 	MaxChannelLen       = 128
 	MaxProviderLen      = 128
+	MaxScriptLen        = 64  // a SHA-256 in hex
+	MaxUserLen          = 184 // the longest SID
 	MaxChannels         = 32
 	// DefaultEventsPerMinute and MaxEventsPerMinute: the agent's budget (agent.yaml detection.max_events_per_minute).
 	// What comes beyond it in a minute is not read further but counted as dropped, so that a flood of events costs the

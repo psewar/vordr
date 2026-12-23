@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"maps"
 	"slices"
 	"time"
 	"unicode/utf8"
@@ -14,9 +15,9 @@ import (
 	"github.com/psewar/vordr/internal/wire"
 )
 
-// Telling a rule's matches apart by what ran (ADR-0259): exact process starts that a person can mark as known, and the
-// rest. A mark lives in the call it marks and goes with it: a known call that did not happen for keep_days is reported
-// again when it returns.
+// Telling a rule's matches apart by what ran (ADR-0259, ADR-0260): exact process starts and exact PowerShell scripts that
+// a person can mark as known, and the rest. A mark lives in the call it marks and goes with it: a known call that did not
+// happen for keep_days is reported again when it returns.
 
 const (
 	// AdminUnknownCall: the host's view has no such call (any more). Also a code of known_call besides ok,
@@ -40,23 +41,47 @@ func processFields(ev detection.Event) (identity, shown []string) {
 	return nil, nil
 }
 
-// shownFields: what the rule looks at, and of a process start also who started it.
-func shownFields(r *sigma.Rule, ev detection.Event) []string {
-	_, shown := processFields(ev)
-	return append(matchedFields(r, ev), shown...)
+// isNamedScript says whether ev is an event of a PowerShell script block that the agent read completely.
+func isNamedScript(ev detection.Event) bool {
+	return ev.Channel == detection.ScriptBlockChannel && ev.ID == detection.ScriptBlockID && ev.Script != "" && ev.User != ""
 }
 
-// callID names an exact process start. It is empty where the event does not say all of it, or where the agent may have
-// cut a value: two commands that differ only behind the cut must not pass for one.
+// keptOf is what the hub keeps of a matched event: what the rule looks at, of a process start also who started it, and of
+// a script the agent named its file and the SID it ran as.
+func keptOf(r *sigma.Rule, ev detection.Event) map[string]string {
+	_, shown := processFields(ev)
+	names := append(matchedFields(r, ev), shown...)
+	if !isNamedScript(ev) {
+		return keptFields(ev.Fields, names)
+	}
+	fields := map[string]string{}
+	maps.Copy(fields, ev.Fields)
+	fields["UserID"] = ev.User
+	return keptFields(fields, append(names, "Path", "UserID"))
+}
+
+// callID names an exact process start or an exact script. It is empty where the event does not say all of it, or where
+// the agent may have cut a value: two commands that differ only behind the cut must not pass for one.
 func callID(ev detection.Event) string {
-	identity, _ := processFields(ev)
-	if identity == nil {
+	var parts []string
+	if isNamedScript(ev) {
+		// A script run without a file has no path.
+		parts = []string{"script", ev.Script, ev.User, ev.Fields["Path"]}
+	} else {
+		identity, _ := processFields(ev)
+		for _, n := range identity {
+			if ev.Fields[n] == "" {
+				return ""
+			}
+			parts = append(parts, ev.Fields[n])
+		}
+	}
+	if len(parts) == 0 {
 		return ""
 	}
 	sum := sha256.New()
-	for _, n := range identity {
-		v := ev.Fields[n]
-		if v == "" || len(v) > detection.MaxFieldLen-utf8.UTFMax {
+	for _, v := range parts {
+		if len(v) > detection.MaxFieldLen-utf8.UTFMax {
 			return ""
 		}
 		fmt.Fprintf(sum, "%d:%s", len(v), v)
@@ -66,7 +91,7 @@ func callID(ev detection.Event) string {
 
 func callOf(r *sigma.Rule, ev detection.Event) wire.DetectionCallView {
 	return wire.DetectionCallView{ID: callID(ev), Count: 1, First: ev.Time, Last: ev.Time,
-		Fields: keptFields(ev.Fields, shownFields(r, ev))}
+		Fields: keptOf(r, ev)}
 }
 
 // addCall counts c in calls: with the call it is the same as, or as a new one.

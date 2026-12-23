@@ -251,7 +251,7 @@ func (d *Detection) Take(node string, b detection.Batch) ([]DetectionMatch, erro
 		if x.first.Before(m.First) {
 			m.First = x.first
 		}
-		m.Fields = keptFields(x.ev.Fields, shownFields(x.rule, x.ev))
+		m.Fields = keptOf(x.rule, x.ev)
 		// A new slice: views handed out hold the old one.
 		m.Calls = slices.Clone(m.Calls)
 		known := 0
@@ -358,8 +358,8 @@ func attackTags(tags []string) []string {
 	return out
 }
 
-// keptFields are the fields of a matched event the rule looks at, cut to maxDetectionFieldLen, without control
-// characters but line breaks and tabs.
+// keptFields are the named fields of a matched event, cut to maxDetectionFieldLen, without control characters but line
+// breaks and tabs.
 func keptFields(fields map[string]string, names []string) map[string]string {
 	out := map[string]string{}
 	for _, n := range names {
@@ -411,6 +411,8 @@ func boundEvents(b *detection.Batch) *outOfBounds {
 			o.refuse("events[].provider", optional(e.Provider, func(s string) string {
 				return textBound(s, detection.MaxProviderLen)
 			})) ||
+			o.refuse("events[].script", textBound(e.Script, detection.MaxScriptLen)) ||
+			o.refuse("events[].user", textBound(e.User, detection.MaxUserLen)) ||
 			o.refuse("events[].fields", entriesBound(len(e.Fields), detection.MaxFields)) {
 			return o
 		}

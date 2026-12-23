@@ -22,6 +22,8 @@ type Watcher struct {
 	windowStart time.Time
 	windowCount int
 	events      []detection.Event
+	blocks      []*scriptBlock // the oldest first
+	waiting     int            // events in blocks
 	dropped     int
 	channels    []detection.Channel
 	done        chan struct{}
@@ -78,21 +80,25 @@ func (w *Watcher) admit(n int) int {
 	if w.windowStart.IsZero() || t.Sub(w.windowStart) >= time.Minute || t.Before(w.windowStart) {
 		w.windowStart, w.windowCount = t, 0
 	}
-	room := min(w.perMinute-w.windowCount, maxBuffered-len(w.events))
+	room := min(w.perMinute-w.windowCount, maxBuffered-len(w.events)-w.waiting)
 	k := max(min(n, room), 0)
 	w.windowCount += k
 	w.dropped += n - k
 	return k
 }
 
-func (w *Watcher) add(ev detection.Event) {
+// add takes a rendered event; p is not nil for one of a script block, which may wait for the block's other events.
+func (w *Watcher) add(ev detection.Event, p *scriptPart) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	if len(w.events) >= maxBuffered {
+	switch {
+	case len(w.events)+w.waiting >= maxBuffered:
 		w.dropped++
-		return
+	case p != nil:
+		w.addPart(ev, p)
+	default:
+		w.events = append(w.events, ev)
 	}
-	w.events = append(w.events, ev)
 }
 
 func (w *Watcher) drop(n int) {
@@ -112,10 +118,12 @@ func (w *Watcher) setState(channel string, state detection.ChannelState) {
 }
 
 // Take returns what arrived since the last Take: at most detection.MaxEventsPerMessage events, the count dropped over
-// the budget or beyond the buffer, and the state of every channel. Events beyond the message stay for the next Take.
+// the budget or beyond the buffer, and the state of every channel. Events beyond the message, and those of a script
+// block that is just being logged, stay for the next Take.
 func (w *Watcher) Take() detection.Batch {
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	w.releaseLate()
 	b := detection.Batch{Dropped: w.dropped, Channels: slices.Clone(w.channels)}
 	if k := min(len(w.events), detection.MaxEventsPerMessage); k > 0 {
 		b.Events = slices.Clone(w.events[:k])

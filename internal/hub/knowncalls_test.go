@@ -4,11 +4,14 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/psewar/vordr/internal/detection"
+	"github.com/psewar/vordr/internal/sigma"
 	"github.com/psewar/vordr/internal/wire"
 )
 
@@ -118,6 +121,103 @@ func TestACallThatIsNotExactHasNoID(t *testing.T) {
 	a, b := startEvent(at, "ab", "c"), startEvent(at, "a", "bc")
 	if callID(a) == callID(b) {
 		t.Error("the fields run together")
+	}
+}
+
+// The marks a hub has kept stay with their starts.
+func TestTheIDOfAStartStays(t *testing.T) {
+	if id := callID(startEvent(time.Time{}, "whoami /all", `C:\p.exe`)); id != "d00e3e7df5fd817afe545560ea7fe988" {
+		t.Fatal(id)
+	}
+}
+
+const hiddenID = "7d2b9f64-3c15-4e8a-b0a7-5e6f70819203"
+
+const hiddenRule = `title: Hidden Window
+id: 7d2b9f64-3c15-4e8a-b0a7-5e6f70819203
+level: high
+logsource:
+  product: windows
+  category: ps_script
+detection:
+  selection:
+    ScriptBlockText|contains: '-WindowStyle Hidden'
+  condition: selection
+`
+
+func scriptEvent(at time.Time, script, user, path string) detection.Event {
+	return detection.Event{Channel: detection.ScriptBlockChannel, ID: detection.ScriptBlockID, Record: 7, Time: at,
+		Script: script, User: user, Fields: map[string]string{"MessageNumber": "2", "MessageTotal": "3",
+			"ScriptBlockText": "start x -WindowStyle Hidden", "Path": path}}
+}
+
+// A mark covers the very same script alone: another text, user, or file stays open, and so does a script the agent
+// could not name.
+func TestAKnownScriptCoversOnlyItself(t *testing.T) {
+	f, _ := detectionFixture(t)
+	d := f.srv.Detection
+	if err := os.WriteFile(filepath.Join(d.cfg.Rules, "hidden.yml"), []byte(hiddenRule), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.Reload(); err != nil {
+		t.Fatal(err)
+	}
+	const system, file = "S-1-5-18", `C:\Program Files\Thing\Thing.psm1`
+	script, other := strings.Repeat("a", detection.MaxScriptLen), strings.Repeat("b", detection.MaxScriptLen)
+	take(t, d, scriptEvent(f.now, script, system, file))
+	calls := callsOf(t, d)
+	if len(calls) != 1 || calls[0].ID == "" || calls[0].Fields["Path"] != file || calls[0].Fields["UserID"] != system ||
+		calls[0].Fields["ScriptBlockText"] == "" || len(calls[0].Fields) != 3 {
+		t.Fatalf("calls %+v", calls)
+	}
+	id := calls[0].ID
+	if code := d.MarkCall("web", hiddenID, id, known(f.now)); code != AdminOK {
+		t.Fatal(code)
+	}
+	f.now = f.now.Add(time.Minute)
+	m := take(t, d, scriptEvent(f.now, script, system, file), scriptEvent(f.now, other, system, file),
+		scriptEvent(f.now, script, "S-1-5-19", file), scriptEvent(f.now, script, system, `C:\Temp\Thing.psm1`),
+		scriptEvent(f.now, script, system, ""), scriptEvent(f.now, "", "", file))
+	if len(m) != 1 || m[0].Count != 6 || m[0].Known != 1 {
+		t.Fatalf("matches %+v", m)
+	}
+	open, rest := 0, 0
+	for _, c := range callsOf(t, d) {
+		switch {
+		case c.ID == id && (c.Known == nil || c.Count != 2):
+			t.Fatalf("known script %+v", c)
+		case c.ID == "":
+			rest += c.Count
+		case c.ID != id && c.Known == nil:
+			open++
+		}
+	}
+	if open != 4 || rest != 1 {
+		t.Fatalf("%d open scripts, %d without a name", open, rest)
+	}
+}
+
+func TestAScriptThatIsNotExactHasNoID(t *testing.T) {
+	const system, file = "S-1-5-18", `C:\p.ps1`
+	script := strings.Repeat("a", detection.MaxScriptLen)
+	for what, change := range map[string]func(ev *detection.Event){
+		"a file name that may be cut": func(ev *detection.Event) { ev.Fields["Path"] = strings.Repeat("x", detection.MaxFieldLen) },
+		"no script":                   func(ev *detection.Event) { ev.Script = "" },
+		"no user":                     func(ev *detection.Event) { ev.User = "" },
+		"another event":               func(ev *detection.Event) { ev.ID = 4105 },
+		"another channel":             func(ev *detection.Event) { ev.Channel = "Windows PowerShell" },
+	} {
+		ev := scriptEvent(time.Time{}, script, system, file)
+		change(&ev)
+		if id := callID(ev); id != "" {
+			t.Errorf("%s: id %s", what, id)
+		}
+	}
+	// What an agent sends must not stop the hub.
+	ev := scriptEvent(time.Time{}, script, system, file)
+	ev.Fields = nil
+	if got := keptOf(&sigma.Rule{}, ev); len(got) != 1 || got["UserID"] != system {
+		t.Errorf("without fields: %v", got)
 	}
 }
 

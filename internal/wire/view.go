@@ -127,14 +127,14 @@ type DetectionMatchView struct {
 	First   time.Time         `json:"first"`
 	Last    time.Time         `json:"last"`
 	Fields  map[string]string `json:"fields,omitempty"`
-	// Calls splits Count by what ran (ADR-0259), the newest last first: one entry for each process start told apart, one
-	// without id for the rest. Absent from a hub before it.
+	// Calls splits Count by what ran (ADR-0259), the newest last first: one entry for each process start and each
+	// PowerShell script told apart, one without id for the rest. Absent from a hub before it.
 	Calls []DetectionCallView `json:"calls,omitempty"`
 }
 
 // DetectionCallView is a part of a rule's matches: with an ID, one exact process start - program, command line, parent
-// process and user - which known_call can mark as known; without, everything else. Whatever is not Known asks for a
-// person.
+// process and user - or one exact PowerShell script - its whole text, file and user (ADR-0260) -, which known_call can
+// mark as known; without, everything else. Whatever is not Known asks for a person.
 type DetectionCallView struct {
 	ID     string              `json:"id,omitempty"`
 	Known  *DetectionKnownView `json:"known,omitempty"`

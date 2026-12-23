@@ -188,12 +188,12 @@ func (s *subscription) forward(w *Watcher, h uintptr, buf *[]uint16) {
 		w.drop(1)
 		return
 	}
-	ev, ok := parseEvent(s.channel, []byte(text))
+	ev, part, ok := parseEvent(s.channel, []byte(text))
 	if !ok {
 		w.drop(1)
 		return
 	}
-	w.add(ev)
+	w.add(ev, part)
 }
 
 func render(h uintptr, buf *[]uint16) (string, bool) {

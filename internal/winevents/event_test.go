@@ -21,7 +21,7 @@ func eventXML(id, body string) string {
 func TestParseEventNamedData(t *testing.T) {
 	raw := eventXML("4624", `<EventData><Data Name="TargetUserName">someone</Data><Data Name="LogonType">3</Data>`+
 		`<Data Name="IpAddress">192.0.2.10</Data></EventData>`)
-	ev, ok := parseEvent("Security", []byte(raw))
+	ev, _, ok := parseEvent("Security", []byte(raw))
 	if !ok {
 		t.Fatal("refused")
 	}
@@ -39,7 +39,7 @@ func TestParseEventNamedData(t *testing.T) {
 func TestParseEventUnnamedData(t *testing.T) {
 	raw := eventXML("400", `<EventData><Data>Available</Data><Data>None</Data><Data Name="Kept">x</Data>`+
 		`<Data>third</Data><Binary>00FF</Binary></EventData>`)
-	ev, ok := parseEvent("Windows PowerShell", []byte(raw))
+	ev, _, ok := parseEvent("Windows PowerShell", []byte(raw))
 	if !ok {
 		t.Fatal("refused")
 	}
@@ -53,7 +53,7 @@ func TestParseEventUserData(t *testing.T) {
 	raw := eventXML("1102", `<UserData><LogFileCleared xmlns="http://manifests.example/schema">`+
 		`<SubjectUserName> someone </SubjectUserName><SubjectDomainName>EXAMPLE</SubjectDomainName>`+
 		`</LogFileCleared></UserData>`)
-	ev, ok := parseEvent("Security", []byte(raw))
+	ev, _, ok := parseEvent("Security", []byte(raw))
 	if !ok {
 		t.Fatal("refused")
 	}
@@ -63,7 +63,7 @@ func TestParseEventUserData(t *testing.T) {
 }
 
 func TestParseEventWithoutFields(t *testing.T) {
-	ev, ok := parseEvent("System", []byte(eventXML("104", "")))
+	ev, _, ok := parseEvent("System", []byte(eventXML("104", "")))
 	if !ok || ev.Fields != nil {
 		t.Fatalf("ok=%v fields=%v", ok, ev.Fields)
 	}
@@ -74,7 +74,7 @@ func TestParseEventCutsNamesAndValues(t *testing.T) {
 	value := strings.Repeat("a", detection.MaxFieldLen-1) + "é" + "tail"
 	raw := eventXML("4104", `<EventData><Data Name="`+long+`">v</Data><Data Name="ScriptBlockText">`+value+
 		`</Data></EventData>`)
-	ev, ok := parseEvent("Microsoft-Windows-PowerShell/Operational", []byte(raw))
+	ev, _, ok := parseEvent("Microsoft-Windows-PowerShell/Operational", []byte(raw))
 	if !ok {
 		t.Fatal("refused")
 	}
@@ -90,7 +90,7 @@ func TestParseEventCutsNamesAndValues(t *testing.T) {
 // The hub refuses a whole message for one provider name beyond its bound.
 func TestParseEventCutsTheProvider(t *testing.T) {
 	raw := strings.Replace(eventXML("7045", ""), "Synthetic-Provider", strings.Repeat("p", detection.MaxProviderLen+1), 1)
-	ev, ok := parseEvent("System", []byte(raw))
+	ev, _, ok := parseEvent("System", []byte(raw))
 	if !ok || len(ev.Provider) != detection.MaxProviderLen {
 		t.Fatalf("ok=%v, a provider of %d bytes", ok, len(ev.Provider))
 	}
@@ -103,7 +103,7 @@ func TestParseEventKeepsAtMostMaxFields(t *testing.T) {
 		fmt.Fprintf(&b, `<Data Name="F%d">%d</Data>`, i, i)
 	}
 	b.WriteString("</EventData>")
-	ev, ok := parseEvent("Security", []byte(eventXML("4688", b.String())))
+	ev, _, ok := parseEvent("Security", []byte(eventXML("4688", b.String())))
 	if !ok {
 		t.Fatal("refused")
 	}
@@ -117,7 +117,7 @@ func TestParseEventKeepsAtMostMaxFields(t *testing.T) {
 
 func TestParseEventKeepsFirstOfDuplicateNames(t *testing.T) {
 	raw := eventXML("4624", `<EventData><Data Name="A">first</Data><Data Name="A">second</Data></EventData>`)
-	ev, _ := parseEvent("Security", []byte(raw))
+	ev, _, _ := parseEvent("Security", []byte(raw))
 	if ev.Fields["A"] != "first" {
 		t.Fatalf("fields: %v", ev.Fields)
 	}
@@ -134,7 +134,7 @@ func TestParseEventRefuses(t *testing.T) {
 		"bad time":       strings.Replace(eventXML("1", ""), "2026-03-04T05:06:07.1234567Z", "yesterday", 1),
 	}
 	for name, raw := range cases {
-		if ev, ok := parseEvent("Security", []byte(raw)); ok {
+		if ev, _, ok := parseEvent("Security", []byte(raw)); ok {
 			t.Errorf("%s: accepted %+v", name, ev)
 		}
 	}

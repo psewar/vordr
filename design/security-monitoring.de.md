@@ -40,6 +40,11 @@ angekündigt hat, eine Nachricht `events`: die Ereignisse (höchstens 500, je h�
 Bytes), die Zahl der verworfenen und den Zustand jedes Kanals (`ok`, `missing`, `denied`, `failed`). Ein Stapel über 2
 MiB wird halbiert, bis er passt; der Rest zählt als verworfen.
 
+PowerShell teilt ein langes Skript auf mehrere Ereignisse auf (4104), jedes Mal an anderen Stellen. Der Agent setzt sie
+zusammen und schickt mit jedem den SHA-256 des ganzen Skripts und die SID, unter der es lief
+([ADR-0260](../docs/adr/0260-a-powershell-script-is-known-by-its-whole-text.md)). Ein Skript, das er nicht vollständig
+gelesen hat, bleibt ohne diese Angaben.
+
 Der Agentendienst liest Security nur mit den Rechten, die er als Dienst hat; Sysmon wird gelesen, wo es installiert
 ist.
 
@@ -68,13 +73,15 @@ Bytes gekürzt. Höchstens 100 Regeln pro Host, die neuesten zuerst; eine Regel,
 und Anzahlen.
 
 Von einem Prozessstart (Security 4688, Sysmon 1) behält die Leitstelle auch Programm, Befehlszeile, Elternprozess und
-Benutzer und teilt die Treffer einer Regel in `calls` auf ([ADR-0259](../docs/adr/0259-a-match-says-what-ran-and-one-exact-call-can-be-known.md)):
+Benutzer, von einem PowerShell-Skript die Datei (`Path`) und die SID (`UserID`). Sie teilt die Treffer einer Regel in
+`calls` auf ([ADR-0259](../docs/adr/0259-a-match-says-what-ran-and-one-exact-call-can-be-known.md)):
 
-- mit einer `id`: ein genauer Prozessstart. Ein Client darf ihn mit einer Begründung als bekannt markieren
-  (`known_call`, Rollen operate und admin); die Markierung gilt für diese Regel, diesen Host, dieses Programm, diese
-  Befehlszeile, diesen Elternprozess und diesen Benutzer, sonst für nichts. Sie endet, wenn der Aufruf `keep_days` lang
-  nicht vorkam.
-- ohne `id`: der Rest, etwa andere Ereignisse oder Starts, deren Befehlszeile gekürzt sein kann.
+- mit einer `id`: ein genauer Prozessstart oder ein genaues Skript. Ein Client darf ihn mit einer Begründung als bekannt
+  markieren (`known_call`, Rollen operate und admin). Die Markierung gilt für diese Regel und diesen Host, bei einem
+  Start für Programm, Befehlszeile, Elternprozess und Benutzer, bei einem Skript für den ganzen Text, die Datei und den
+  Benutzer, sonst für nichts. Sie endet, wenn der Aufruf `keep_days` lang nicht vorkam.
+- ohne `id`: der Rest, etwa andere Ereignisse, Starts, deren Befehlszeile gekürzt sein kann, oder Skripte von einem
+  Agenten vor ADR-0260.
 
 Höchstens 100 Aufrufe mit `id` pro Host, davon 50 bekannte; darüber zählen die ältesten offenen zum Rest.
 
