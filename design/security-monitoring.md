@@ -35,8 +35,8 @@ The agent subscribes to each channel of `internal/detection.Catalog` with an XPa
 so that Windows drops every other event. It reads only events that arrive after its start. Over the budget in a
 minute, events are not rendered but counted as dropped; at most 1000 wait for the next batch. Every 30 seconds, while
 connected to a hub that announced `detection`, it sends an `events` message: the events (at most 500, each with at
-most 64 fields of at most 4096 bytes), the number dropped, and the state of each channel (`ok`, `missing`, `denied`,
-`failed`). A message is at most 2 MiB; what does not fit waits for the next one.
+most 64 fields), the number dropped, and the state of each channel (`ok`, `missing`, `denied`, `failed`). A message is at
+most 2 MiB; what does not fit waits for the next one.
 
 PowerShell splits a long script into several events (4104), at another place each time. The agent puts them together
 and sends one event with the whole text, so that the rules see all of it
@@ -49,6 +49,13 @@ and sends one event with the whole text, so that the rules see all of it
   completely goes without; the parts it read one after the other stay together.
 - With 8 MiB of script text waiting, further scripts count as dropped. Other events still come.
 - To a hub that did not announce `script_text`, the text goes in overlapping pieces of at most 4096 bytes.
+
+Any other value may be up to 96 KiB long, which holds the longest command line of Windows
+([ADR-0262](../docs/adr/0262-the-rules-see-a-command-line-of-any-length.md)):
+
+- With 4 MiB waiting in values longer than 4096 bytes, further events come with their values cut to 4096 bytes and count
+  as dropped, because the rules do not see all of them.
+- For a hub that did not announce `long_fields`, every value is cut to 4096 bytes.
 
 The agent service reads Security only with the rights it has as a service; Sysmon is read where it is installed.
 
@@ -83,8 +90,8 @@ PowerShell script the file (`Path`) and the SID (`UserID`). It splits a rule's m
   roles operate and admin). The mark covers this rule and host, and of a start its program, command line, parent process
   and user, of a script its whole text, file and user; nothing else. It ends when the call did not happen for
   `keep_days`.
-- without: the rest, such as other events, starts whose command line may be cut, or scripts from an agent before
-  ADR-0260.
+- without: the rest, such as other events, starts with a value beyond 4092 bytes, which may be cut (ADR-0262), or scripts
+  from an agent before ADR-0260.
 
 At most 100 calls with an `id` per host, 50 of them known; beyond that the oldest open ones count with the rest.
 
@@ -150,7 +157,7 @@ did not name.
 
 | Feature | When | Ceiling |
 |---|---|---|
-| live detection | always, while enabled | the budget per minute, 1000 buffered events with 8 MiB of script text, one message of 2 MiB every 30 s |
+| live detection | always, while enabled | the budget per minute, 1000 buffered events with 8 MiB of script text and 4 MiB of other long values, one message of 2 MiB every 30 s |
 | webshell scan | by button | CPU cap, `max_minutes`, only new and changed files after the first run |
 | event log review | by button | CPU cap, `max_minutes`, only the hours asked for |
 | traces | by button | CPU cap, `max_minutes`, `min_free_mb` before it starts |

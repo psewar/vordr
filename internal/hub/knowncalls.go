@@ -60,8 +60,9 @@ func keptOf(r *sigma.Rule, ev detection.Event) map[string]string {
 	return keptFields(fields, append(names, "Path", "UserID"))
 }
 
-// callID names an exact process start or an exact script. It is empty where the event does not say all of it, or where
-// the agent may have cut a value: two commands that differ only behind the cut must not pass for one.
+// callID names an exact process start or an exact script. It is empty where the event does not say all of it, or where a
+// value may be cut: two commands that differ only behind the cut must not pass for one. An older agent cuts at
+// detection.MaxFieldLen; of a longer value nothing says whether what logged it, such as Sysmon, wrote all of it (ADR-0262).
 func callID(ev detection.Event) string {
 	var parts []string
 	if isNamedScript(ev) {

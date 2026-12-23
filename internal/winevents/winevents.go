@@ -19,6 +19,9 @@ const (
 	// maxBufferedText: with that much script text waiting, further scripts are counted as dropped. The events of the
 	// other channels still come: scripts must not keep them out.
 	maxBufferedText = 8 << 20
+	// maxBufferedLong: with that much waiting in long values, as two messages carry, further events come with their
+	// values cut to detection.MaxFieldLen, and count as dropped.
+	maxBufferedLong = 2 * wire.MaxEvents
 	// maxBatch is what the events of one Take come to as JSON: a message without the rest of the batch.
 	maxBatch = wire.MaxEvents - 64<<10
 )
@@ -100,12 +103,17 @@ func (w *Watcher) admit(n int) int {
 func (w *Watcher) add(ev detection.Event, p *scriptPart) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	switch {
-	case len(w.events)+w.waiting >= maxBuffered, ev.IsScriptBlock() && w.bufferedText() >= maxBufferedText:
+	if len(w.events)+w.waiting >= maxBuffered || ev.IsScriptBlock() && w.bufferedText() >= maxBufferedText {
 		w.dropped++
-	case p != nil:
+		return
+	}
+	if longText(ev) > 0 && w.bufferedLong() >= maxBufferedLong {
+		ev = cutFields(ev, detection.MaxFieldLen)
+		w.dropped++
+	}
+	if p != nil {
 		w.addPart(ev, p)
-	default:
+	} else {
 		w.events = append(w.events, ev)
 	}
 }
@@ -128,20 +136,22 @@ func (w *Watcher) setState(channel string, state detection.ChannelState) {
 
 // Take returns what arrived since the last Take: the events that fit into one message, the count dropped over the budget
 // or beyond the buffer, and the state of every channel. Events beyond the message, and a script block that is just being
-// logged, stay for the next Take. scriptText: the hub announced wire.FeatureScriptText and takes long scripts whole.
-func (w *Watcher) Take(scriptText bool) detection.Batch {
+// logged, stay for the next Take. l is what the hub takes of a value: a longer script comes in pieces, any other value cut.
+func (w *Watcher) Take(l detection.Limits) detection.Batch {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	w.releaseLate()
 	b := detection.Batch{Dropped: w.dropped, Channels: slices.Clone(w.channels)}
 	w.dropped = 0
-	limit := detection.MaxFieldLen
-	if scriptText {
-		limit = detection.MaxScriptTextLen
-	}
 	for size := 0; len(w.events) > 0 && len(b.Events) < detection.MaxEventsPerMessage; {
-		piece, rest := nextPiece(w.events[0], limit)
-		size += jsonLen(piece)
+		piece, rest := nextPiece(w.events[0], l.Script)
+		piece = cutFields(piece, l.Field)
+		n := jsonLen(piece)
+		if n > maxBatch { // more long values than Windows puts into one event
+			piece = cutFields(piece, detection.MaxFieldLen)
+			n = jsonLen(piece)
+		}
+		size += n
 		if size > maxBatch && len(b.Events) > 0 {
 			break
 		}
@@ -173,6 +183,17 @@ func (w *Watcher) bufferedText() int {
 	}
 	for _, b := range w.blocks {
 		n += b.raw.Len()
+	}
+	return n
+}
+
+func (w *Watcher) bufferedLong() int {
+	n := 0
+	for _, ev := range w.events {
+		n += longText(ev)
+	}
+	for _, b := range w.blocks {
+		n += longText(b.event)
 	}
 	return n
 }

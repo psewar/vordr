@@ -13,6 +13,12 @@ type clock struct{ t time.Time }
 
 func (c *clock) now() time.Time { return c.t }
 
+// What a hub takes that announced wire.FeatureScriptText and wire.FeatureLongFields, and one that announced neither.
+var (
+	newHub = detection.Limits{Script: detection.MaxScriptTextLen, Field: detection.MaxLongFieldLen}
+	oldHub = detection.Limits{Script: detection.MaxFieldLen, Field: detection.MaxFieldLen}
+)
+
 func newClock() *clock { return &clock{time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)} }
 
 func event(record uint64) detection.Event {
@@ -45,7 +51,7 @@ func TestAdmitKeepsTheMinuteBudget(t *testing.T) {
 	if got := w.admit(10); got != 0 {
 		t.Fatalf("over the budget: %d", got)
 	}
-	if b := w.Take(true); b.Dropped != 28+10 {
+	if b := w.Take(newHub); b.Dropped != 28+10 {
 		t.Fatalf("dropped %d", b.Dropped)
 	}
 	c.t = c.t.Add(59 * time.Second)
@@ -56,7 +62,7 @@ func TestAdmitKeepsTheMinuteBudget(t *testing.T) {
 	if got := w.admit(5); got != 5 {
 		t.Fatalf("next minute: %d", got)
 	}
-	if b := w.Take(true); b.Dropped != 5 {
+	if b := w.Take(newHub); b.Dropped != 5 {
 		t.Fatalf("dropped %d", b.Dropped)
 	}
 }
@@ -82,7 +88,7 @@ func TestAdmitKeepsTheBuffer(t *testing.T) {
 	for i := range 11 {
 		w.add(event(uint64(i)), nil)
 	}
-	b := w.Take(true)
+	b := w.Take(newHub)
 	if b.Dropped != 54+1 {
 		t.Fatalf("dropped %d", b.Dropped)
 	}
@@ -97,15 +103,15 @@ func TestTakeDrainsInMessages(t *testing.T) {
 		w.add(event(uint64(i)), nil)
 	}
 	w.drop(3)
-	first := w.Take(true)
+	first := w.Take(newHub)
 	if len(first.Events) != detection.MaxEventsPerMessage || first.Dropped != 3 || first.Events[0].Record != 0 {
 		t.Fatalf("first: %d events, dropped %d", len(first.Events), first.Dropped)
 	}
-	second := w.Take(true)
+	second := w.Take(newHub)
 	if len(second.Events) != 7 || second.Dropped != 0 || second.Events[0].Record != detection.MaxEventsPerMessage {
 		t.Fatalf("second: %d events, dropped %d", len(second.Events), second.Dropped)
 	}
-	third := w.Take(true)
+	third := w.Take(newHub)
 	if third.Events != nil || third.Dropped != 0 {
 		t.Fatalf("third: %+v", third)
 	}
@@ -119,7 +125,7 @@ func TestSetStateChangesOnlyItsChannel(t *testing.T) {
 	w := newWatcher([]detection.Query{{Channel: "Security"}, {Channel: "System"}}, 0, nil)
 	w.setState("System", detection.ChannelMissing)
 	want := []detection.Channel{{Name: "Security", State: detection.ChannelOK}, {Name: "System", State: detection.ChannelMissing}}
-	if got := w.Take(true).Channels; !slices.Equal(got, want) {
+	if got := w.Take(newHub).Channels; !slices.Equal(got, want) {
 		t.Fatalf("channels %v", got)
 	}
 }
@@ -158,7 +164,7 @@ func TestStartWithoutWindows(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	w := Start(ctx, detection.Catalog, 0, nil)
-	if b := w.Take(true); b.Events != nil || b.Dropped != 0 || b.Channels != nil {
+	if b := w.Take(newHub); b.Events != nil || b.Dropped != 0 || b.Channels != nil {
 		t.Fatalf("batch %+v", b)
 	}
 	cancel()

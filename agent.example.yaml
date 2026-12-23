@@ -145,7 +145,7 @@ storage:
 # tasks, PowerShell script blocks, Defender, Sysmon where installed) and sends them every 30 s to a hub with a
 # detection section, which evaluates its Sigma rules and keeps only the matches. Windows filters by event id before the
 # agent sees an event; what comes beyond the budget in a minute is not read but counted. The text of a PowerShell script
-# goes to the hub whole (ADR-0261). Off by default.
+# and a long command line go to the hub whole (ADR-0261, ADR-0262). Off by default.
 detection:
   enabled: false
   max_events_per_minute: 600            # 1..10000

@@ -36,9 +36,9 @@ Der Agent abonniert jeden Kanal von `internal/detection.Catalog` mit einem XPath
 Katalogs, sodass Windows jedes andere Ereignis verwirft. Er liest nur Ereignisse, die nach seinem Start kommen. Über
 dem Budget einer Minute werden Ereignisse nicht aufbereitet, sondern als verworfen gezählt; höchstens 1000 warten auf
 den nächsten Stapel. Alle 30 Sekunden schickt er, solange er mit einer Leitstelle verbunden ist, die `detection`
-angekündigt hat, eine Nachricht `events`: die Ereignisse (höchstens 500, je höchstens 64 Felder zu höchstens 4096
-Bytes), die Zahl der verworfenen und den Zustand jedes Kanals (`ok`, `missing`, `denied`, `failed`). Eine Nachricht hat
-höchstens 2 MiB; was nicht passt, wartet auf die nächste.
+angekündigt hat, eine Nachricht `events`: die Ereignisse (höchstens 500, je höchstens 64 Felder), die Zahl der
+verworfenen und den Zustand jedes Kanals (`ok`, `missing`, `denied`, `failed`). Eine Nachricht hat höchstens 2 MiB; was
+nicht passt, wartet auf die nächste.
 
 PowerShell teilt ein langes Skript auf mehrere Ereignisse auf (4104), jedes Mal an anderen Stellen. Der Agent setzt sie
 zusammen und schickt ein Ereignis mit dem ganzen Text, damit die Regeln alles davon sehen
@@ -52,6 +52,13 @@ zusammen und schickt ein Ereignis mit dem ganzen Text, damit die Regeln alles da
 - Warten 8 MiB Skripttext, zählen weitere Skripte als verworfen. Andere Ereignisse kommen weiterhin.
 - An eine Leitstelle, die `script_text` nicht angekündigt hat, geht der Text in überlappenden Stücken zu höchstens 4096
   Bytes.
+
+Jeder andere Wert darf bis 96 KiB lang sein; das fasst die längste Befehlszeile von Windows
+([ADR-0262](../docs/adr/0262-the-rules-see-a-command-line-of-any-length.md)):
+
+- Warten 4 MiB in Werten von mehr als 4096 Bytes, kommen weitere Ereignisse mit auf 4096 Bytes gekürzten Werten und
+  zählen als verworfen, weil die Regeln nicht alles davon sehen.
+- Für eine Leitstelle, die `long_fields` nicht angekündigt hat, wird jeder Wert auf 4096 Bytes gekürzt.
 
 Der Agentendienst liest Security nur mit den Rechten, die er als Dienst hat; Sysmon wird gelesen, wo es installiert
 ist.
@@ -89,8 +96,8 @@ Benutzer, von einem PowerShell-Skript die Datei (`Path`) und die SID (`UserID`).
   markieren (`known_call`, Rollen operate und admin). Die Markierung gilt für diese Regel und diesen Host, bei einem
   Start für Programm, Befehlszeile, Elternprozess und Benutzer, bei einem Skript für den ganzen Text, die Datei und den
   Benutzer, sonst für nichts. Sie endet, wenn der Aufruf `keep_days` lang nicht vorkam.
-- ohne `id`: der Rest, etwa andere Ereignisse, Starts, deren Befehlszeile gekürzt sein kann, oder Skripte von einem
-  Agenten vor ADR-0260.
+- ohne `id`: der Rest, etwa andere Ereignisse, Starts mit einem Wert von mehr als 4092 Bytes, der gekürzt sein kann
+  (ADR-0262), oder Skripte von einem Agenten vor ADR-0260.
 
 Höchstens 100 Aufrufe mit `id` pro Host, davon 50 bekannte; darüber zählen die ältesten offenen zum Rest.
 
@@ -159,7 +166,7 @@ lehnt eine Art ab, die der Host nicht genannt hat.
 
 | Funktion | Wann | Obergrenze |
 |---|---|---|
-| Live-Erkennung | immer, solange eingeschaltet | Budget pro Minute, 1000 gepufferte Ereignisse mit 8 MiB Skripttext, eine Nachricht von 2 MiB alle 30 s |
+| Live-Erkennung | immer, solange eingeschaltet | Budget pro Minute, 1000 gepufferte Ereignisse mit 8 MiB Skripttext und 4 MiB anderer langer Werte, eine Nachricht von 2 MiB alle 30 s |
 | Webshell-Scan | per Knopf | CPU-Deckel, `max_minutes`, nach dem ersten Lauf nur neue und geänderte Dateien |
 | Durchsicht der Ereignisprotokolle | per Knopf | CPU-Deckel, `max_minutes`, nur die verlangten Stunden |
 | Spuren | per Knopf | CPU-Deckel, `max_minutes`, `min_free_mb` vor dem Start |

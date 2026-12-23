@@ -295,4 +295,5 @@ Generated from the files by `python3 docs/adr/check_index.py --write`. `build.sh
 | [0259](0259-a-match-says-what-ran-and-one-exact-call-can-be-known.md) | A match says what ran, and one exact call can be marked as known | accepted | 2026-12-22 |
 | [0260](0260-a-powershell-script-is-known-by-its-whole-text.md) | A PowerShell script is known by its whole text | accepted | 2026-12-23 |
 | [0261](0261-the-rules-see-the-whole-text-of-a-powershell-script.md) | The rules see the whole text of a PowerShell script | accepted | 2026-12-23 |
+| [0262](0262-the-rules-see-a-command-line-of-any-length.md) | The rules see a command line of any length | accepted | 2026-12-23 |
 <!-- adr-index:end -->

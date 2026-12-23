@@ -109,7 +109,10 @@ func TestEventsAreRefusedWhole(t *testing.T) {
 		"empty":       {func(b *detection.Batch) { *b = detection.Batch{} }, "", ""},
 		"line breaks": {func(b *detection.Batch) { b.Events[0].Fields["ScriptBlockText"] = "a\nb\tc" }, "", ""},
 		"too many":    {func(b *detection.Batch) { b.Events = make([]detection.Event, detection.MaxEventsPerMessage+1) }, "events", dropTooMany},
-		"long value":  {func(b *detection.Batch) { b.Events[0].Fields["Image"] = textOf(detection.MaxFieldLen + 1) }, "events[].fields.value", dropTooLong},
+		"long value":  {func(b *detection.Batch) { b.Events[0].Fields["Image"] = textOf(detection.MaxLongFieldLen + 1) }, "events[].fields.value", dropTooLong},
+		"the longest command line": {func(b *detection.Batch) {
+			b.Events[0].Fields["CommandLine"] = strings.Repeat("\u20ac", 32767)
+		}, "", ""},
 		"whole script": {func(b *detection.Batch) {
 			b.Events[0] = scriptEvent(at, "", "", "")
 			b.Events[0].Fields[detection.ScriptText] = textOf(detection.MaxScriptTextLen)
@@ -119,10 +122,10 @@ func TestEventsAreRefusedWhole(t *testing.T) {
 			b.Events[0].Fields[detection.ScriptText] = textOf(detection.MaxScriptTextLen + 1)
 		}, "events[].fields.value", dropTooLong},
 		"long path of a script": {func(b *detection.Batch) {
-			b.Events[0] = scriptEvent(at, "", "", textOf(detection.MaxFieldLen+1))
+			b.Events[0] = scriptEvent(at, "", "", textOf(detection.MaxLongFieldLen+1))
 		}, "events[].fields.value", dropTooLong},
 		"long script text in another event": {func(b *detection.Batch) {
-			b.Events[0].Fields[detection.ScriptText] = textOf(detection.MaxFieldLen + 1)
+			b.Events[0].Fields[detection.ScriptText] = textOf(detection.MaxLongFieldLen + 1)
 		}, "events[].fields.value", dropTooLong},
 		"bad name":    {func(b *detection.Batch) { b.Events[0].Fields["a\x1b"] = "x" }, "events[].fields.name", dropCharacters},
 		"bad id":      {func(b *detection.Batch) { b.Events[0].ID = -1 }, "events[].id", dropValue},
@@ -176,8 +179,10 @@ func detectionFixture(t *testing.T) (*viewFixture, string) {
 // at, counted per rule; they survive a restart of the hub, age out after keep_days and go with the host.
 func TestDetectionThroughTheHub(t *testing.T) {
 	f, dir := detectionFixture(t)
-	if !slices.Contains(f.srv.features(), wire.FeatureDetection) || !slices.Contains(f.srv.features(), wire.FeatureScriptText) {
-		t.Fatalf("features %v", f.srv.features())
+	for _, want := range []string{wire.FeatureDetection, wire.FeatureScriptText, wire.FeatureLongFields} {
+		if !slices.Contains(f.srv.features(), want) {
+			t.Fatalf("features %v", f.srv.features())
+		}
 	}
 	if v := f.srv.HubView(nil).Detection; v == nil || v.Rules != 1 || v.Skipped["level"] != 1 {
 		t.Fatalf("rules view %+v", v)
@@ -220,7 +225,7 @@ func TestDetectionThroughTheHub(t *testing.T) {
 		t.Fatalf("second batch %+v", v)
 	}
 
-	big := detection.Batch{Events: []detection.Event{processEvent(f.now, strings.Repeat("x", detection.MaxFieldLen+1))}}
+	big := detection.Batch{Events: []detection.Event{processEvent(f.now, strings.Repeat("x", detection.MaxLongFieldLen+1))}}
 	sendHandled(t, conn, wire.Events{T: wire.TEvents, Batch: big})
 	if got := eventOf(t, f, "events_refused", "web"); fmt.Sprint(got["fields"]) != "map[events[].fields.value:too_long]" {
 		t.Fatalf("refused: %v", got)
@@ -279,8 +284,10 @@ func TestDetectionKeepsTheNewest(t *testing.T) {
 // A hub without detection never announced it: an agent that sends events anyway breaks the protocol.
 func TestEventsWithoutTheFeature(t *testing.T) {
 	f := newViewFixture(t)
-	if slices.Contains(f.srv.features(), wire.FeatureDetection) || slices.Contains(f.srv.features(), wire.FeatureScriptText) {
-		t.Fatal("announced without detection")
+	for _, f := range f.srv.features() {
+		if f == wire.FeatureDetection || f == wire.FeatureScriptText || f == wire.FeatureLongFields {
+			t.Fatalf("announced %s without detection", f)
+		}
 	}
 	ts := httptest.NewServer(f.srv.Handler())
 	defer ts.Close()
