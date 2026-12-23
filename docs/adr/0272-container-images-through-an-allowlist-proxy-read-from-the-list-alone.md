@@ -52,7 +52,7 @@ How does the agent get the images of the NAS, without the socket and without the
 
 Chosen: **option 1**.
 
-* **Proxy.** A container of the official HAProxy image with a fixed configuration in `deploy/`. It holds the socket and
+* **Proxy.** A container of the official HAProxy image with a fixed configuration, `deploy/nas/haproxy.cfg`. It holds the socket and
   lets through only, with or without an API version prefix and without a query:
   * `GET /containers/json`;
   * `GET /images/sha256:<64 hex digits>/json`.

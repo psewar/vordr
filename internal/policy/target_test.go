@@ -128,6 +128,11 @@ func TestFileTargetRules(t *testing.T) {
 	if _, issues := Parse([]byte(base + "  stale_hours: 24\nhealth: [{http: \"https://192.0.2.10:5001/\"}]\n")); len(issues) > 0 {
 		t.Fatalf("stale_hours and an http health check: %v", issues)
 	}
+	// It runs alone in its container under vordr-agent supervise and updates itself there (ADR-0273); a network
+	// instance, which shares the host agent's binary, still may not (the case above).
+	if _, issues := Parse([]byte(base + "agent_update: {enabled: true, public_key: \"" + key(t) + "\"}\n")); len(issues) > 0 {
+		t.Fatalf("self-update of an instance on its device: %v", issues)
+	}
 
 	dir := t.TempDir()
 	cred := filepath.Join(dir, "nas.cred")
@@ -153,7 +158,6 @@ func TestFileTargetRules(t *testing.T) {
 		"config_backup":       {base + "config_backup: {keep: 3}\n", "config_backup"},
 		"install":             {base + "install: {allowed_scopes: [all], default_scope: all}\n", "install"},
 		"reboot":              {base + "reboot: {allowed: true, window: {days: [mon], start: \"01:00\", end: \"02:00\"}}\n", "reboot.allowed"},
-		"self-update":         {base + "agent_update: {enabled: true, public_key: \"" + key(t) + "\"}\n", "agent_update"},
 		"apps":                {base + "apps: [{id: x, name: X, source: apt-package, package: jq}]\n", "apps"},
 		"packages":            {base + "packages: {inventory: true}\n", "packages.inventory"},
 		"systemd health":      {base + "health: [{systemd: nginx.service}]\n", "health[0]"},

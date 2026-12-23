@@ -269,6 +269,14 @@ holt neue Releases. Die Instanzen haben `agent_update` aus.
   - Kommt eine Instanz nicht zurück, scheitert die Installation und nennt sie.
 - Ohne diesen Schritt liefe eine Instanz bis zu ihrem nächsten Start mit der ersetzten Datei weiter, und HA zeigte für
   sie dauerhaft ein Agent-Update an.
+- Die Ausnahme ist eine Instanz in einem eigenen Container auf ihrem Gerät (`synology-dsm-files`,
+  [ADR-0273](../docs/adr/0273-an-agent-in-a-container-updates-itself-under-a-supervisor.md)): Sie teilt keine Binary und
+  aktualisiert sich selbst. `vordr-agent supervise` ist der erste Prozess des Containers; er legt die Binary des Images
+  ins Zustands-Volume, wenn dort kein neueres Release liegt, startet sie, startet sie 5 s nach ihrem Ende wieder und
+  räumt ab, was endet. Das Update läuft dann wie auf jedem Linux-Host: Probelauf, Update-Wächter (hier ein Prozess in
+  eigener Sitzung, der nach dem Ende des Agenten dem Supervisor gehört), Tausch, Ende; der Supervisor startet die neue
+  Binary. Der Neustart durch den Wächter ist `SIGUSR1` an den Supervisor, der den Agenten beendet. Ausserhalb des
+  Supervisors bekommt eine solche Instanz kein Selbst-Update.
 
 ### 4.4 Konfigurationssicherung (ADR-0090)
 

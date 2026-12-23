@@ -95,8 +95,8 @@ Chosen: **option 1**, driver `synology-dsm-files`.
   `http` for this driver. Nothing in the container can change DSM.
 * **Container.** Unprivileged, `cap_drop: ALL`, `no-new-privileges`, read-only root file system, only its state
   volume writable. It runs as uid 0, because DSM keeps the update results readable by root only. Root can read files it
-  owns without capabilities. The image holds the static agent and CA roots, no shell; `deploy/` has the Compose
-  project.
+  owns without capabilities. The image holds the static agent on Alpine, for its CA roots and a shell to look around;
+  `deploy/nas` has the image, the Compose project and an example `agent.yaml`.
 
 Not chosen:
 

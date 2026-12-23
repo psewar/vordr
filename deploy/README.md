@@ -336,12 +336,47 @@ vordr-agent identity --config /etc/vordr/targets/nas-a.yaml       # fingerprint 
 ```
 
 In target mode `check-config` rejects everything that would mean the container instead of the device: install,
-reboot, self-update, apps, packages and health checks other than http. All instances share the container's binary:
+reboot, self-update (but for an agent in a container on its NAS, below), apps, packages and health checks other than http. All instances share the container's binary:
 the container's ordinary agent updates it (`vordr-agent.service` with `agent_update`, set up with `install-agent.sh`)
 by self-update, and after its confirmation it restarts the running instances. `install-agent.sh` does the same when it
 replaces the binary by hand: it first checks each running instance's policy with the new binary, and it restarts the
 instances once the new agent stays up
 (design [proxy agent 4.3](../design/proxy-agent.md#43-self-update-of-the-instances)).
+
+### Agent in a container on a NAS (ADR-0271)
+
+A NAS with DSM gets an agent of its own in a container on the NAS, without an account and without its password
+([ADR-0271](../docs/adr/0271-an-agent-in-a-container-on-a-nas-reads-the-device-from-its-own-files.md)). It reads what
+DSM's own jobs write, from folders mounted read-only; the images of the containers come through an allowlist proxy
+([ADR-0272](../docs/adr/0272-container-images-through-an-allowlist-proxy-read-from-the-list-alone.md)), and the agent
+updates itself under `vordr-agent supervise`
+([ADR-0273](../docs/adr/0273-an-agent-in-a-container-updates-itself-under-a-supervisor.md)). Everything is in
+`deploy/nas/`.
+
+1. On the NAS, a folder for the project (e.g. `/volume1/docker/vordr`) with `compose.yaml`, `haproxy.cfg` and
+   `agent.yaml` (from `agent.yaml.example`: node, hub, operator key). An empty folder on each volume whose free space
+   is to be reported (`/volume1/vordr`), and a line for it in `compose.yaml` and `storage.volumes`.
+2. The image, from the binary of a signed release for the NAS's architecture, in a folder of its own:
+
+   ```bash
+   docker build --build-arg BINARY=vordr-agent-linux-amd64 -f deploy/nas/Dockerfile -t vordr-agent-nas <folder>
+   ```
+
+   Built elsewhere, it goes to the NAS with `docker save` and `docker load`. It is needed once: the agent updates
+   itself in its state volume, and a newer image only brings a new supervisor.
+3. Check the configuration and start, in the project's folder, as root on the NAS:
+
+   ```bash
+   docker compose run --rm --entrypoint /usr/local/bin/vordr-agent agent check-config
+   docker compose up -d
+   docker compose logs agent        # "placed <version>", then the fingerprint for vordr-hub approve
+   ```
+
+The containers have no capability, no published port and a read-only root; only the proxy holds the engine's socket,
+on a network with the agent alone. `check-config` refuses for this driver what would change the NAS or read beyond
+these files: install, reboot, configuration backup, an address or credentials, apps, health checks other than http,
+image installs. What the files give and what they do not: design
+[proxy agent](../design/proxy-agent.md#41-agentyaml-of-an-instance).
 
 ## Signing agent releases
 

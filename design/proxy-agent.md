@@ -259,6 +259,13 @@ packages) fetches new releases. The instances have `agent_update` off.
   - If an instance does not come back, the install fails and names it.
 - Without this step an instance would keep running with the replaced file until its next start, and HA would show an
   agent update for it permanently.
+- The exception is an instance in a container of its own on its device (`synology-dsm-files`,
+  [ADR-0273](../docs/adr/0273-an-agent-in-a-container-updates-itself-under-a-supervisor.md)): it shares no binary and
+  updates itself. `vordr-agent supervise` is the container's first process; it puts the image's binary into the state
+  volume unless a newer release is there, starts it, starts it again 5 s after it ends and reaps what ends. The update
+  then runs as on any Linux host: smoke test, update guard (here a process of its own session, which goes to the
+  supervisor once the agent ends), swap, end; the supervisor starts the new binary. The guard's restart is `SIGUSR1` to
+  the supervisor, which ends the agent. Outside the supervisor such an instance gets no self-update.
 
 ### 4.4 Configuration backup (ADR-0090)
 

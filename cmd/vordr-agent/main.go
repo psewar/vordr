@@ -85,6 +85,11 @@ func usage() {
   update-guard --job <id> --exe <path>
                         started by the agent itself before it swaps its binary (ADR-0098): if that update is still
                         pending after 15 min, put <path>.old back and restart the agent. Exit 0, 1 rollback failed
+  supervise --exe <path> -- run --config <agent.yaml>
+                        Linux, the first process of a container (ADR-0273): put this binary at <path> in the state
+                        volume unless a newer release is there, run it with the arguments after --, start it again
+                        5 s after it ends, reap what ends, pass a stop on. The agent updates itself there. Exit: the
+                        agent's last, 2 refused
   version
 
   Default config: %s
@@ -92,6 +97,9 @@ func usage() {
 }
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "supervise" { // its arguments after -- are the agent's
+		os.Exit(supervise(os.Args[2:]))
+	}
 	cfgPath := policy.DefaultConfigPath
 	var verb, plan, planDeps, reason, job, exe, stray, findings string
 	var roots []string

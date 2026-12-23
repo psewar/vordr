@@ -54,9 +54,14 @@ Chosen: **option 1**.
   old agent writes the marker, starts the guard as a detached process, swaps the binary at `--exe` and ends. The
   supervisor starts the new one. When the guard acts, it ends the agent's process and the supervisor starts the binary
   the guard put back. A guard whose parent ended belongs to the supervisor, which reaps it.
-* **check-config** allows `agent_update` for the driver `synology-dsm-files`, alone of the drivers, and refuses it when
-  the agent does not run under `supervise`.
-* **Image.** Built from `deploy/` with the binary of a signed release and CA roots. A new image is only needed for a
+* **check-config** allows `agent_update` for the driver `synology-dsm-files`, alone of the drivers. The agent takes it
+  only under `supervise`: as a systemd instance it would replace the binary of the host's agent, so outside the
+  container it logs why and announces no `agent_update`. The supervisor names itself in the agent's environment, and
+  the agent believes it only while that process is its parent.
+* **Restart by the guard.** Where systemd would restart the unit, the guard sends the supervisor `SIGUSR1`; the
+  supervisor ends the agent with `SIGKILL`, as a crash would, and starts the binary in place.
+* **Image.** Built from `deploy/nas/Dockerfile` with the binary of a signed release, on Alpine for its CA roots and a
+  shell to look around. A new image is only needed for a
   change of the supervisor itself, which is kept small for that reason.
 
 Not chosen:
@@ -77,8 +82,14 @@ Not chosen:
 
 ### Confirmation
 
-* `internal/agent`: the supervisor copies the image's binary only when none or an older one is in place, restarts the
-  binary after it ends, passes SIGTERM on, and reaps an orphaned child. A self-update under the supervisor swaps,
-  restarts and confirms; a new binary that does not confirm is put back by the guard.
-* `internal/policy`: `check-config` accepts `agent_update` for `synology-dsm-files` under the supervisor and refuses it
-  for the other drivers and without the supervisor.
+* `internal/agent`: the supervisor copies the image's binary only when none, one that does not say its version, or an
+  older release is in place, and never for a hand build; it restarts the binary after it ends, ends it for the guard's
+  request, passes SIGTERM on and reaps orphans (a test that reaps only the agent's own id leaves zombies and fails). It
+  runs in a process of its own in the test, since it reaps every child. An instance outside the supervisor gets no
+  self-update; under it neither root nor `systemd-run` is asked for. The swap, the confirmation and the guard's
+  rollback are those of every Linux agent and keep their tests.
+* `internal/policy`: `check-config` accepts `agent_update` for `synology-dsm-files` and refuses it for the other
+  drivers.
+* `deploy/nas`: the Compose project's test checks that both containers have no capability, port or writable root, that
+  only the proxy holds the socket, and that every file the driver reads is mounted read-only; the example `agent.yaml`
+  passes `check-config`.

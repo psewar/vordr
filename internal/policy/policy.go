@@ -1142,7 +1142,9 @@ func (c *Config) validateInstance() []Issue {
 	if c.Reboot.Allowed {
 		add("reboot.allowed", "an instance does not reboot; a firmware update restarts its appliance itself")
 	}
-	if c.AgentUpdate.Enabled {
+	// An instance on its device runs alone in its container, under vordr-agent supervise, and updates itself there
+	// (ADR-0273); the others share the binary of the host's agent, which updates it.
+	if c.AgentUpdate.Enabled && !c.Target.FromFiles() {
 		add("agent_update", "instances share the container's binary; the container's own agent updates it (design 4.3)")
 	}
 	if len(c.Apps) > 0 {

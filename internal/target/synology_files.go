@@ -54,6 +54,12 @@ const (
 	maxDiskStateLen = 64
 )
 
+// DSMFiles: what synology-dsm-files reads below root, the files and the disks' folder - what a container must mount
+// read-only (deploy/nas/compose.yaml, checked by its test).
+func DSMFiles() []string {
+	return []string{dsmVersionFile, dsmCheckFile, dsmUpdateConf, dsmAutoUpgrade, dsmPackageList, dsmDisks}
+}
+
 // Facts the driver reports beside the firmware's (source.Report.Facts).
 const (
 	FactDSMCheckedAt       = "dsm_checked_at"      // RFC 3339: when DSM's own update check last wrote its result
