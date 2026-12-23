@@ -261,7 +261,7 @@ condition: sel and not filter`))
 	}
 	want := []string{"CommandLine", "Image", "NewProcessId", "NewProcessName", "OriginalFileName", "ParentImage",
 		"ParentProcessId", "ParentProcessName", "ProcessId", "SubjectUserName", "User"}
-	if got := r.Fields(); !slices.Equal(got, want) {
+	if got := r.fields; !slices.Equal(got, want) {
 		t.Errorf("fields %q", got)
 	}
 }

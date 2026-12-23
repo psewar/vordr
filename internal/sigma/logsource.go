@@ -2,6 +2,7 @@ package sigma
 
 import (
 	"slices"
+	"strconv"
 
 	"github.com/psewar/vordr/internal/detection"
 )
@@ -90,6 +91,36 @@ const (
 	fieldChannel  = "Channel"
 	fieldProvider = "Provider_Name"
 )
+
+// fieldUnnamed is how a rule names the values an event gives no name (ADR-0263): any of them. Event.Fields has them as
+// Data1, Data2, ... in their order.
+const fieldUnnamed = "Data"
+
+var unnamedNames = func() (names [detection.MaxFields]string) {
+	for i := range names {
+		names[i] = fieldUnnamed + strconv.Itoa(i+1)
+	}
+	return names
+}()
+
+// unnamedOf returns the names in fields of the values that the rule's field name stands for: none unless it is Data, and
+// none if the event itself names a value so.
+func unnamedOf(name string, fields map[string]string) []string {
+	if name != fieldUnnamed {
+		return nil
+	}
+	if _, named := fields[name]; named {
+		return nil
+	}
+	n := 0
+	for n < len(unnamedNames) {
+		if _, ok := fields[unnamedNames[n]]; !ok {
+			break
+		}
+		n++
+	}
+	return unnamedNames[:n:n]
+}
 
 var catalog = func() map[string][]int {
 	m := map[string][]int{}

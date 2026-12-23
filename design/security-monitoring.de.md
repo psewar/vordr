@@ -81,6 +81,11 @@ ausserhalb des Katalogs –, bleiben weg und werden nach Grund in der Ansicht de
 (`detection.skipped`). Eine Nachricht `events` ausserhalb ihrer Grenzen wird ganz abgelehnt und als `events_refused`
 protokolliert.
 
+Klassische Ereignisanbieter protokollieren Werte ohne Namen; im Katalog ist das das Protokoll `Windows PowerShell`. Der
+Agent schickt sie als `Data1`, `Data2`, ... in ihrer Reihenfolge, und eine Regel meint mit `Data` jeden davon: Eine
+Bedingung gilt, wenn einer der Werte passt, `not`, wenn keiner passt
+([ADR-0263](../docs/adr/0263-data-in-a-rule-means-every-value-without-a-name.md)). Ein Treffer zeigt alle.
+
 Zu jedem Treffer behält die Leitstelle pro Host und Regel: Titel, Stufe, die Tags `attack.*`, Autor und Pfad der Regel,
 die Anzahl, das erste und letzte Mal und vom letzten passenden Ereignis nur die Felder, die die Regel ansieht, auf 512
 Bytes gekürzt. Bei einem Skript ist das sein Anfang, nicht die Stelle, die passte. Die Stücke eines langen Skripts in

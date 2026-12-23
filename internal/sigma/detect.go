@@ -49,6 +49,14 @@ func (c *evalCtx) get(name string) (cacheKey, value string, ok bool) {
 	return name, v, ok
 }
 
+// unnamed returns the names of the values a rule means with Data, where the event has such values.
+func (c *evalCtx) unnamed(name string) []string {
+	if c.alias != nil {
+		return nil // the table is closed
+	}
+	return unnamedOf(name, c.fields)
+}
+
 // fold lowers a value once per event, however many rules compare it.
 func (c *evalCtx) fold(cacheKey, value string) string {
 	if v, ok := c.folded[cacheKey]; ok {
@@ -145,11 +153,16 @@ type fieldMatch struct {
 
 func (f *fieldMatch) eval(c *evalCtx) bool {
 	k, raw, ok := c.get(f.name)
+	unnamed := c.unnamed(f.name)
 	if f.exists != existsAny {
-		return ok == (f.exists == existsYes)
+		return (ok || len(unnamed) > 0) == (f.exists == existsYes)
 	}
 	for i := range f.values {
-		m := f.values[i].match(c, k, raw, ok)
+		v := &f.values[i]
+		m := v.match(c, k, raw, ok)
+		if len(unnamed) > 0 {
+			m = v.matchUnnamed(c, unnamed)
+		}
 		if m != f.all {
 			return m
 		}
@@ -181,6 +194,17 @@ func (v *value) match(c *evalCtx, k, raw string, ok bool) bool {
 		}
 	}
 	return false
+}
+
+// matchUnnamed says whether one of the event's values without a name matches v. Null means that none of them has text:
+// one empty value among others says nothing about the event.
+func (v *value) matchUnnamed(c *evalCtx, names []string) bool {
+	for _, n := range names {
+		if v.match(c, n, c.fields[n], true) != v.null {
+			return !v.null
+		}
+	}
+	return v.null
 }
 
 type kind uint8

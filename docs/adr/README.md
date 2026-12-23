@@ -296,4 +296,5 @@ Generated from the files by `python3 docs/adr/check_index.py --write`. `build.sh
 | [0260](0260-a-powershell-script-is-known-by-its-whole-text.md) | A PowerShell script is known by its whole text | accepted | 2026-12-23 |
 | [0261](0261-the-rules-see-the-whole-text-of-a-powershell-script.md) | The rules see the whole text of a PowerShell script | accepted | 2026-12-23 |
 | [0262](0262-the-rules-see-a-command-line-of-any-length.md) | The rules see a command line of any length | accepted | 2026-12-23 |
+| [0263](0263-data-in-a-rule-means-every-value-without-a-name.md) | Data in a rule means every value without a name | accepted | 2026-12-23 |
 <!-- adr-index:end -->
