@@ -117,6 +117,11 @@ func TestEventsAreRefusedWhole(t *testing.T) {
 			b.Events[0] = scriptEvent(at, "", "", "")
 			b.Events[0].Fields[detection.ScriptText] = textOf(detection.MaxScriptTextLen)
 		}, "", ""},
+		"whole script of PowerShell 7": {func(b *detection.Batch) {
+			b.Events[0] = scriptEvent(at, "", "", "")
+			b.Events[0].Channel = detection.PowerShell7Channel
+			b.Events[0].Fields[detection.ScriptText] = textOf(detection.MaxScriptTextLen)
+		}, "", ""},
 		"script too long": {func(b *detection.Batch) {
 			b.Events[0] = scriptEvent(at, "", "", "")
 			b.Events[0].Fields[detection.ScriptText] = textOf(detection.MaxScriptTextLen + 1)
@@ -179,7 +184,7 @@ func detectionFixture(t *testing.T) (*viewFixture, string) {
 // at, counted per rule; they survive a restart of the hub, age out after keep_days and go with the host.
 func TestDetectionThroughTheHub(t *testing.T) {
 	f, dir := detectionFixture(t)
-	for _, want := range []string{wire.FeatureDetection, wire.FeatureScriptText, wire.FeatureLongFields} {
+	for _, want := range []string{wire.FeatureDetection, wire.FeatureScriptText, wire.FeatureLongFields, wire.FeaturePowerShell7} {
 		if !slices.Contains(f.srv.features(), want) {
 			t.Fatalf("features %v", f.srv.features())
 		}
@@ -285,7 +290,8 @@ func TestDetectionKeepsTheNewest(t *testing.T) {
 func TestEventsWithoutTheFeature(t *testing.T) {
 	f := newViewFixture(t)
 	for _, f := range f.srv.features() {
-		if f == wire.FeatureDetection || f == wire.FeatureScriptText || f == wire.FeatureLongFields {
+		if f == wire.FeatureDetection || f == wire.FeatureScriptText || f == wire.FeatureLongFields ||
+			f == wire.FeaturePowerShell7 {
 			t.Fatalf("announced %s without detection", f)
 		}
 	}

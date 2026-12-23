@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"sync"
 	"time"
 
@@ -65,7 +66,13 @@ func (c *Client) nextEvents(src EventSource) wire.Events {
 	if c.hubAccepts(wire.FeatureLongFields) {
 		l.Field = detection.MaxLongFieldLen
 	}
-	return eventsMessage(src.Take(l))
+	b := src.Take(l)
+	if !c.hubAccepts(wire.FeaturePowerShell7) {
+		const ch = detection.PowerShell7Channel
+		b.Events = slices.DeleteFunc(b.Events, func(e detection.Event) bool { return e.Channel == ch })
+		b.Channels = slices.DeleteFunc(b.Channels, func(s detection.Channel) bool { return s.Name == ch })
+	}
+	return eventsMessage(b)
 }
 
 // eventsMessage holds a batch to the hub's bounds (wire.MaxEvents, detection.MaxDropped). The reader already hands out

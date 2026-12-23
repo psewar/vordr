@@ -64,6 +64,21 @@ Logging* is on, otherwise only a few, such as `Add-Type`. It writes each call to
 takes two events of the budget
 ([ADR-0264](../docs/adr/0264-rules-for-module-logging-read-the-event-that-has-their-fields.md)).
 
+PowerShell 7 (`pwsh.exe`) writes its scripts and calls to a log of its own, `PowerShellCore/Operational`. The agent reads it
+like that of Windows PowerShell, and the rules of the categories `ps_script` and `ps_module` look at both
+([ADR-0265](../docs/adr/0265-the-rules-for-powershell-see-powershell-7.md)). For the rules to see something there:
+
+- **Register the log.** The MSI package of PowerShell 7 does that unless told otherwise. With a ZIP or MSIX package, run
+  `$PSHOME\RegisterManifest.ps1` as administrator. Without it the log is `missing` although PowerShell 7 runs. The agent looks
+  for the log at its start: restart it afterwards.
+- **Turn the policies on.** PowerShell 7 has its own, *Turn on PowerShell Script Block Logging* and *Turn on Module Logging*
+  under *PowerShell Core*. Those of Windows PowerShell count for it only where its own say so (*Use Windows PowerShell
+  Policy setting*). `$PSHOME\InstallPSCorePolicyDefinitions.ps1` installs the templates. Without the policies PowerShell 7
+  logs only scripts it finds suspicious and few calls.
+
+PowerShell 7 writes nothing to the classic log. To a hub that did not announce `powershell_7` the agent sends nothing of its
+log.
+
 ### 2.2 At the hub
 
 `hub.yaml`:
@@ -109,7 +124,8 @@ At most 100 calls with an `id` per host, 50 of them known; beyond that the oldes
 
 The host view carries `detection`: `last_events`, `channels`, `dropped_at` and `dropped` (last 24 hours), and
 `matches`, each with its `calls`. The hub view carries `detection` with the number of rules, when they were loaded, and
-`skipped`. Detection is shown, not a problem of the host's updates: the hub cannot tell an attack from an administrator
+`skipped`. A channel that is `missing` is no fault where its program is not installed, such as Sysmon or PowerShell 7;
+`denied` and `failed` always are. Detection is shown, not a problem of the host's updates: the hub cannot tell an attack from an administrator
 at work. A client decides which levels it raises; a call that is not known asks for a person.
 
 ## 3. Investigations

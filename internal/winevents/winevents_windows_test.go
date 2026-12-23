@@ -196,7 +196,7 @@ func TestSubscribeRefusesAQueryOverTheEventLogLimit(t *testing.T) {
 }
 
 // PowerShell splits the same script at another length with each run; the agent sends it as one event with the same text
-// and name each time.
+// and name each time, whichever PowerShell ran it.
 func TestARealScriptHasOneName(t *testing.T) {
 	marker := "vordr-script-" + strconv.FormatInt(time.Now().UnixNano(), 36)
 	var text strings.Builder
@@ -207,16 +207,37 @@ func TestARealScriptHasOneName(t *testing.T) {
 	if err := os.WriteFile(file, []byte("\ufeff"+text.String()), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	// PowerShell 7 takes its policy from a file; what is set on this host stays as it is.
+	settings := filepath.Join(t.TempDir(), "settings.json")
+	if err := os.WriteFile(settings, []byte(`{"PowerShellPolicies":{"ScriptBlockLogging":{"EnableScriptBlockLogging":true}}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	seven := filepath.Join(os.Getenv("ProgramFiles"), "PowerShell", "7", "pwsh.exe")
+	names := map[string]bool{}
+	t.Run("Windows PowerShell", func(t *testing.T) {
+		names[realScript(t, detection.ScriptBlockChannel, marker, file, "powershell.exe")] = true
+	})
+	t.Run("PowerShell 7", func(t *testing.T) {
+		names[realScript(t, detection.PowerShell7Channel, marker, file, seven, "-SettingsFile", settings)] = true
+	})
+	if len(names) > 1 {
+		t.Errorf("one script, the names %v", names)
+	}
+}
+
+// realScript runs file with a PowerShell that logs to channel and returns the name of the script.
+func realScript(t *testing.T, channel, marker, file, exe string, args ...string) string {
+	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	w := Start(ctx, []detection.Query{{Channel: detection.ScriptBlockChannel, IDs: []int{detection.ScriptBlockID}}}, 0, nil)
-	if got := states(w.Take(newHub))[detection.ScriptBlockChannel]; got != detection.ChannelOK {
-		t.Skipf("%s: %s", detection.ScriptBlockChannel, got)
+	w := Start(ctx, []detection.Query{{Channel: channel, IDs: []int{detection.ScriptBlockID}}}, 0, nil)
+	if got := states(w.Take(newHub))[channel]; got != detection.ChannelOK {
+		t.Skipf("%s: %s", channel, got)
 	}
+	args = append(args, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "RemoteSigned", "-File", file)
 	const runs = 3
 	for range runs {
-		if out, err := exec.Command("powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "RemoteSigned",
-			"-File", file).CombinedOutput(); err != nil {
+		if out, err := exec.Command(exe, args...).CombinedOutput(); err != nil {
 			t.Skipf("PowerShell: %v: %s", err, out)
 		}
 	}
@@ -246,6 +267,10 @@ func TestARealScriptHasOneName(t *testing.T) {
 			t.Errorf("run %s: %d events", id, n)
 		}
 	}
+	for name := range names {
+		return name
+	}
+	return ""
 }
 
 // The classic PowerShell log holds the whole command line of a start, and so does the event the agent sends.

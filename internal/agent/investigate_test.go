@@ -173,6 +173,29 @@ func TestEventsAskForWhatTheHubTakes(t *testing.T) {
 	}
 }
 
+// A hub without rules for the log of PowerShell 7 gets nothing of it: it would refuse the message for a long script.
+func TestAnOlderHubGetsNothingOfPowerShell7(t *testing.T) {
+	c, src := &Client{}, &fakeEventSource{batches: make(chan detection.Batch, 1)}
+	older := []string{wire.FeatureDetection, wire.FeatureScriptText, wire.FeatureLongFields}
+	for _, h := range []struct {
+		features []string
+		want     int
+	}{{older, 1}, {append(slices.Clone(older), wire.FeaturePowerShell7), 2}} {
+		c.setFeatures(h.features)
+		src.batches <- detection.Batch{
+			Events: []detection.Event{{Channel: detection.PowerShell7Channel, ID: 4104}, {Channel: detection.ScriptBlockChannel, ID: 4104}},
+			Channels: []detection.Channel{{Name: detection.PowerShell7Channel, State: detection.ChannelOK},
+				{Name: detection.ScriptBlockChannel, State: detection.ChannelOK}},
+			Dropped: 3,
+		}
+		m := c.nextEvents(src)
+		if len(m.Events) != h.want || len(m.Channels) != h.want || m.Dropped != 3 ||
+			m.Events[h.want-1].Channel != detection.ScriptBlockChannel || m.Channels[h.want-1].Name != detection.ScriptBlockChannel {
+			t.Errorf("hub with %v: %+v", h.features, m)
+		}
+	}
+}
+
 type fakeEventSource struct {
 	batches chan detection.Batch
 	limits  detection.Limits

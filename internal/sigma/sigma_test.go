@@ -315,8 +315,9 @@ func TestTargets(t *testing.T) {
 	}{
 		{"category: process_creation", "sel:\n  A: x\ncondition: sel", []string{chSysmon + "/1", "Security/4688"}},
 		{"category: registry_event", "sel:\n  A: x\ncondition: sel", []string{chSysmon + "/12", chSysmon + "/13", chSysmon + "/14"}},
-		{"category: ps_script", "sel:\n  A: x\ncondition: sel", []string{chPowerShell + "/4104"}},
-		{"category: ps_module", "sel:\n  A: x\ncondition: sel", []string{chPowerShell + "/4103"}},
+		{"category: ps_script", "sel:\n  A: x\ncondition: sel", []string{chPowerShell + "/4104", chPowerShell7 + "/4104"}},
+		{"category: ps_module", "sel:\n  A: x\ncondition: sel", []string{chPowerShell + "/4103", chPowerShell7 + "/4103"}},
+		{"service: powershell", "sel:\n  EventID: 4104\ncondition: sel", []string{chPowerShell + "/4104", chPowerShell7 + "/4104"}},
 		{"service: powershell-classic", "sel:\n  EventID: 800\ncondition: sel", []string{chPSClassic + "/800"}},
 		{"service: system", "sel:\n  A: x\ncondition: sel", []string{"System/104", "System/7034", "System/7040", "System/7045"}},
 		{"service: security", "sel:\n  EventID:\n    - 4624\n    - 4663\ncondition: sel", []string{"Security/4624"}},

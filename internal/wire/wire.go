@@ -23,7 +23,9 @@
 //	                                                 EventsInterval; only to a hub whose status announced
 //	                                                 FeatureDetection (ADR-0251); long scripts and other long
 //	                                                 values whole only to one that announced FeatureScriptText
-//	                                                 (ADR-0261) and FeatureLongFields (ADR-0262)
+//	                                                 (ADR-0261) and FeatureLongFields (ADR-0262), the events of
+//	                                                 PowerShell 7 to one that announced FeaturePowerShell7
+//	                                                 (ADR-0265)
 //	hub   -> agent  watch       {detail}             someone watches the host for the next live.WatchTime; only to an
 //	                                                 agent whose hello named policy.live (ADR-0256)
 //	agent -> hub    live        {cpu, memory, volumes, units}  every few seconds while watched, never otherwise
@@ -142,6 +144,10 @@ const (
 	// FeatureLongFields: the hub takes every value of an event up to detection.MaxLongFieldLen (ADR-0262). For one that
 	// did not announce it an agent cuts them to detection.MaxFieldLen, for the same reason.
 	FeatureLongFields = "long_fields"
+	// FeaturePowerShell7: the hub has rules for detection.PowerShell7Channel and takes its scripts like those of Windows
+	// PowerShell (ADR-0265). For one that did not announce it an agent leaves the channel out: the hub has no use for its
+	// events and refuses the whole message for a long script in it.
+	FeaturePowerShell7 = "powershell_7"
 	// FeatureInvestigate: the hub takes PolicySummary.Investigate in the hello and investigate jobs' results
 	// (ADR-0252). Announced in the challenge, like FeatureAck: an older hub refuses a hello with fields it does not know.
 	FeatureInvestigate = "investigate"

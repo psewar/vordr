@@ -8,10 +8,11 @@ import (
 )
 
 const (
-	chSecurity   = "Security"
-	chSysmon     = "Microsoft-Windows-Sysmon/Operational"
-	chPowerShell = "Microsoft-Windows-PowerShell/Operational"
-	chPSClassic  = "Windows PowerShell"
+	chSecurity    = "Security"
+	chSysmon      = "Microsoft-Windows-Sysmon/Operational"
+	chPowerShell  = detection.ScriptBlockChannel
+	chPowerShell7 = detection.PowerShell7Channel
+	chPSClassic   = "Windows PowerShell" // PowerShell 7 does not write to it
 )
 
 // target is a channel and the event ids a logsource stands for; nil ids: every catalog id of the channel, narrowed by
@@ -21,17 +22,17 @@ type target struct {
 	ids     []int
 }
 
-var services = map[string]string{
-	"security":           chSecurity,
-	"system":             "System",
-	"application":        "Application",
-	"powershell":         chPowerShell,
-	"powershell-classic": chPSClassic,
-	"sysmon":             chSysmon,
-	"windefend":          "Microsoft-Windows-Windows Defender/Operational",
-	"wmi":                "Microsoft-Windows-WMI-Activity/Operational",
-	"taskscheduler":      "Microsoft-Windows-TaskScheduler/Operational",
-	"bits-client":        "Microsoft-Windows-Bits-Client/Operational",
+var services = map[string][]target{
+	"security":           {{channel: chSecurity}},
+	"system":             {{channel: "System"}},
+	"application":        {{channel: "Application"}},
+	"powershell":         {{channel: chPowerShell}, {channel: chPowerShell7}},
+	"powershell-classic": {{channel: chPSClassic}},
+	"sysmon":             {{channel: chSysmon}},
+	"windefend":          {{channel: "Microsoft-Windows-Windows Defender/Operational"}},
+	"wmi":                {{channel: "Microsoft-Windows-WMI-Activity/Operational"}},
+	"taskscheduler":      {{channel: "Microsoft-Windows-TaskScheduler/Operational"}},
+	"bits-client":        {{channel: "Microsoft-Windows-Bits-Client/Operational"}},
 }
 
 func sysmon(ids ...int) []target { return []target{{chSysmon, ids}} }
@@ -65,8 +66,8 @@ var categories = map[string][]target{
 	"file_block_executable":     sysmon(27),
 	"file_block_shredding":      sysmon(28),
 	"file_executable_detected":  sysmon(29),
-	"ps_script":                 {{chPowerShell, []int{4104}}},
-	"ps_module":                 {{chPowerShell, []int{4103}}}, // not 800, which has other fields and texts (ADR-0264)
+	"ps_script":                 {{chPowerShell, []int{4104}}, {chPowerShell7, []int{4104}}},
+	"ps_module":                 {{chPowerShell, []int{4103}}, {chPowerShell7, []int{4103}}}, // not 800, which has other fields and texts (ADR-0264)
 	"ps_classic_start":          {{chPSClassic, []int{400}}},
 	"ps_classic_provider_start": {{chPSClassic, []int{600}}},
 }
@@ -135,11 +136,11 @@ func logsourceTargets(service, category string) ([]target, string) {
 	case service != "" && category != "", service == "" && category == "":
 		return nil, ReasonLogsource
 	case service != "":
-		ch, ok := services[service]
+		t, ok := services[service]
 		if !ok {
 			return nil, ReasonLogsource
 		}
-		return []target{{channel: ch}}, ""
+		return t, ""
 	}
 	t, ok := categories[category]
 	if !ok {

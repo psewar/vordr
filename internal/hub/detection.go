@@ -190,8 +190,11 @@ func (d *Detection) Take(node string, b detection.Batch) ([]DetectionMatch, erro
 		first time.Time
 		at    time.Time
 		calls []wire.DetectionCallView
-		// script: the record of the last script that matched.
-		script *uint64
+		// script is the last script that matched. A record number counts in its channel alone.
+		script struct {
+			channel string
+			record  uint64
+		}
 	}
 	hits := map[string]*hit{}
 	var order []string
@@ -205,10 +208,10 @@ func (d *Detection) Take(node string, b detection.Batch) ([]DetectionMatch, erro
 				order = append(order, k)
 			}
 			if ev.IsScriptBlock() {
-				if h.script != nil && *h.script == ev.Record {
+				if h.script.channel == ev.Channel && h.script.record == ev.Record {
 					continue // another piece of the same script: it ran once
 				}
-				h.script = &ev.Record
+				h.script.channel, h.script.record = ev.Channel, ev.Record
 			}
 			h.n++
 			if h.n == 1 || ev.Time.Before(h.first) {
