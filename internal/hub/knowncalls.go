@@ -43,7 +43,7 @@ func processFields(ev detection.Event) (identity, shown []string) {
 
 // isNamedScript says whether ev is an event of a PowerShell script block that the agent read completely.
 func isNamedScript(ev detection.Event) bool {
-	return ev.Channel == detection.ScriptBlockChannel && ev.ID == detection.ScriptBlockID && ev.Script != "" && ev.User != ""
+	return ev.IsScriptBlock() && ev.Script != "" && ev.User != ""
 }
 
 // keptOf is what the hub keeps of a matched event: what the rule looks at, of a process start also who started it, and of

@@ -3,9 +3,11 @@ package winevents
 import (
 	"crypto/sha256"
 	"encoding/hex"
-	"hash"
+	"encoding/xml"
+	"maps"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/psewar/vordr/internal/detection"
@@ -20,7 +22,7 @@ const (
 )
 
 // scriptPart is one event of a PowerShell script block (4104). PowerShell splits a long block into several events, at a
-// length it draws anew each time: one event alone does not say which script ran.
+// length it draws anew each time: one event alone does not say which script ran, and a rule may need the text of two.
 type scriptPart struct {
 	block         string // the process and the ScriptBlockId
 	number, total int
@@ -28,25 +30,26 @@ type scriptPart struct {
 	text          string // as the event's XML has it: not cut, line breaks unchanged
 }
 
-// scriptBlock holds the events of one block until its last one has come.
+// scriptBlock joins consecutive events of one block until its last one has come.
 type scriptBlock struct {
-	block  string
-	since  time.Time
-	total  int
-	path   string
-	user   string
-	sum    hash.Hash
-	events []detection.Event
+	block       string
+	since       time.Time
+	first, next int // the number of the first event read, and of the one that continues it
+	total       int
+	path        string
+	user        string
+	event       detection.Event // the first event read
+	raw         strings.Builder
 }
 
 // takes says whether p continues b: the next number of the same script.
 func (b *scriptBlock) takes(ev detection.Event, p *scriptPart) bool {
-	return p.number == len(b.events)+1 && p.total == b.total && p.user == b.user && ev.Fields["Path"] == b.path
+	return p.number == b.next && p.total == b.total && p.user == b.user && ev.Fields["Path"] == b.path
 }
 
 // scriptPartOf is nil for an event that is no script block, or does not say which part of which block it is.
 func scriptPartOf(r *renderedEvent, ev detection.Event) *scriptPart {
-	if ev.Channel != detection.ScriptBlockChannel || ev.ID != detection.ScriptBlockID || r.EventData == nil {
+	if !ev.IsScriptBlock() || r.EventData == nil {
 		return nil
 	}
 	number, err1 := strconv.Atoi(ev.Fields["MessageNumber"])
@@ -55,60 +58,90 @@ func scriptPartOf(r *renderedEvent, ev detection.Event) *scriptPart {
 	if err1 != nil || err2 != nil || number < 1 || number > total || id == "" || user == "" || len(user) > detection.MaxUserLen {
 		return nil
 	}
+	if _, ok := ev.Fields[detection.ScriptText]; !ok {
+		return nil
+	}
 	for _, d := range r.EventData.Data {
-		if d.Name == "ScriptBlockText" {
+		if d.Name == detection.ScriptText {
 			return &scriptPart{block: r.System.Execution.ProcessID + "/" + id, number: number, total: total, user: user, text: d.Raw}
 		}
 	}
 	return nil
 }
 
-// addPart lets ev wait until its block is complete, and then names the script in all its events. An event that does not
-// continue its block goes on without: a script is named only when all of it was read, in order. The caller holds w.mu.
+// addPart joins ev to its block, which goes on as one event when its last part has come. A part that does not continue
+// the block starts another one: what was read in order stays together. The caller holds w.mu.
 func (w *Watcher) addPart(ev detection.Event, p *scriptPart) {
 	i := slices.IndexFunc(w.blocks, func(b *scriptBlock) bool { return b.block == p.block })
+	if i >= 0 && !w.blocks[i].takes(ev, p) {
+		w.release(i)
+		i = -1
+	}
 	if i < 0 {
-		if p.number != 1 {
-			w.events = append(w.events, ev)
-			return
-		}
 		if len(w.blocks) >= maxOpenBlocks {
-			w.release(0, "")
+			w.release(0)
 		}
 		i = len(w.blocks)
-		w.blocks = append(w.blocks, &scriptBlock{block: p.block, since: w.now(), total: p.total, path: ev.Fields["Path"],
-			user: p.user, sum: sha256.New()})
+		w.blocks = append(w.blocks, &scriptBlock{block: p.block, since: w.now(), first: p.number, next: p.number,
+			total: p.total, path: ev.Fields["Path"], user: p.user, event: ev})
 	}
 	b := w.blocks[i]
-	if !b.takes(ev, p) {
-		w.release(i, "")
-		w.events = append(w.events, ev)
-		return
-	}
-	b.sum.Write([]byte(p.text))
-	b.events = append(b.events, ev)
+	b.raw.WriteString(p.text)
+	b.next++
 	w.waiting++
 	if p.number == p.total {
-		w.release(i, hex.EncodeToString(b.sum.Sum(nil)))
+		w.release(i)
 	}
 }
 
-// release passes on the events of the block at i, with the name of the script unless it is empty.
-func (w *Watcher) release(i int, script string) {
+// release passes on the block at i as one event with the text of all its parts. It names the script when none is missing
+// (ADR-0260).
+func (w *Watcher) release(i int) {
 	b := w.blocks[i]
 	w.blocks = slices.Delete(w.blocks, i, i+1)
-	w.waiting -= len(b.events)
-	for _, ev := range b.events {
-		if script != "" {
-			ev.Script, ev.User = script, b.user
-		}
-		w.events = append(w.events, ev)
+	w.waiting -= b.next - b.first
+	raw, ev := b.raw.String(), b.event
+	ev.Fields[detection.ScriptText] = textOf(raw)
+	if b.first == 1 && b.next > b.total {
+		sum := sha256.Sum256([]byte(raw))
+		ev.Script, ev.User = hex.EncodeToString(sum[:]), b.user
 	}
+	w.events = append(w.events, ev)
+}
+
+// textOf reads the joined XML of several events as if it had been one: a line break split between two of them stays one.
+func textOf(raw string) string {
+	var t struct {
+		Text string `xml:",chardata"`
+	}
+	if xml.Unmarshal([]byte("<t>"+raw+"</t>"), &t) != nil {
+		return raw // each part parsed on its own, so this does not happen; the rules see the text in any case
+	}
+	return t.Text
 }
 
 // releaseLate passes on the blocks that waited long enough.
 func (w *Watcher) releaseLate() {
 	for len(w.blocks) > 0 && w.now().Sub(w.blocks[0].since) >= partWait {
-		w.release(0, "")
+		w.release(0)
 	}
+}
+
+// nextPiece cuts the text of a script block to at most limit bytes and returns what is left for the next piece, nil after
+// the last one. Each piece repeats the last quarter of the one before, so that a pattern up to that length is whole in
+// one of them.
+func nextPiece(ev detection.Event, limit int) (piece detection.Event, rest *detection.Event) {
+	text := ev.Fields[detection.ScriptText]
+	if !ev.IsScriptBlock() || len(text) <= limit {
+		return ev, nil
+	}
+	head := cut(text, limit)
+	left := withText(ev, text[len(cut(head, limit-limit/4)):])
+	return withText(ev, head), &left
+}
+
+func withText(ev detection.Event, text string) detection.Event {
+	ev.Fields = maps.Clone(ev.Fields)
+	ev.Fields[detection.ScriptText] = text
+	return ev
 }

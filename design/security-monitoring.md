@@ -36,12 +36,19 @@ so that Windows drops every other event. It reads only events that arrive after 
 minute, events are not rendered but counted as dropped; at most 1000 wait for the next batch. Every 30 seconds, while
 connected to a hub that announced `detection`, it sends an `events` message: the events (at most 500, each with at
 most 64 fields of at most 4096 bytes), the number dropped, and the state of each channel (`ok`, `missing`, `denied`,
-`failed`). A batch that would exceed 2 MiB is halved until it fits; the rest counts as dropped.
+`failed`). A message is at most 2 MiB; what does not fit waits for the next one.
 
-PowerShell splits a long script into several events (4104), at another length each time. The agent puts them together
-and sends with each the SHA-256 of the whole script and the SID it ran as
-([ADR-0260](../docs/adr/0260-a-powershell-script-is-known-by-its-whole-text.md)). A script it did not read completely goes
-without.
+PowerShell splits a long script into several events (4104), at another place each time. The agent puts them together
+and sends one event with the whole text, so that the rules see all of it
+([ADR-0261](../docs/adr/0261-the-rules-see-the-whole-text-of-a-powershell-script.md)):
+
+- The text (`ScriptBlockText`) may be up to 256 KiB long. A longer one comes in pieces of that size, each repeating the
+  last quarter of the one before.
+- With it come the SHA-256 of the whole script and the SID it ran as
+  ([ADR-0260](../docs/adr/0260-a-powershell-script-is-known-by-its-whole-text.md)). A script the agent did not read
+  completely goes without; the parts it read one after the other stay together.
+- With 8 MiB of script text waiting, further scripts count as dropped. Other events still come.
+- To a hub that did not announce `script_text`, the text goes in overlapping pieces of at most 4096 bytes.
 
 The agent service reads Security only with the rights it has as a service; Sysmon is read where it is installed.
 
@@ -63,7 +70,8 @@ and counted by reason in the hub view (`detection.skipped`). An `events` message
 and logged as `events_refused`.
 
 For every match the hub keeps, per host and rule: title, level, the `attack.*` tags, author and path of the rule, the
-count, the first and last time, and of the last matching event only the fields the rule looks at, cut to 512 bytes.
+count, the first and last time, and of the last matching event only the fields the rule looks at, cut to 512 bytes. Of a
+script that is its start, not the place that matched. The pieces of a long script in one message count once.
 At most 100 rules per host, newest first; a rule whose last match is older than `keep_days` is gone. The event log gets
 one `detection` line per batch with rule ids, levels and counts.
 
@@ -142,7 +150,7 @@ did not name.
 
 | Feature | When | Ceiling |
 |---|---|---|
-| live detection | always, while enabled | the budget per minute, 1000 buffered events, one message every 30 s |
+| live detection | always, while enabled | the budget per minute, 1000 buffered events with 8 MiB of script text, one message of 2 MiB every 30 s |
 | webshell scan | by button | CPU cap, `max_minutes`, only new and changed files after the first run |
 | event log review | by button | CPU cap, `max_minutes`, only the hours asked for |
 | traces | by button | CPU cap, `max_minutes`, `min_free_mb` before it starts |

@@ -4,15 +4,24 @@
 package winevents
 
 import (
+	"encoding/json"
 	"slices"
 	"sync"
 	"time"
 
 	"github.com/psewar/vordr/internal/detection"
+	"github.com/psewar/vordr/internal/wire"
 )
 
-// maxBuffered is how many rendered events wait for the next Take; what comes beyond them is counted as dropped.
-const maxBuffered = 2 * detection.MaxEventsPerMessage
+const (
+	// maxBuffered is how many rendered events wait for the next Take; what comes beyond them is counted as dropped.
+	maxBuffered = 2 * detection.MaxEventsPerMessage
+	// maxBufferedText: with that much script text waiting, further scripts are counted as dropped. The events of the
+	// other channels still come: scripts must not keep them out.
+	maxBufferedText = 8 << 20
+	// maxBatch is what the events of one Take come to as JSON: a message without the rest of the batch.
+	maxBatch = wire.MaxEvents - 64<<10
+)
 
 // Watcher holds what the subscriptions read until Take collects it.
 type Watcher struct {
@@ -23,7 +32,7 @@ type Watcher struct {
 	windowCount int
 	events      []detection.Event
 	blocks      []*scriptBlock // the oldest first
-	waiting     int            // events in blocks
+	waiting     int            // events read into blocks
 	dropped     int
 	channels    []detection.Channel
 	done        chan struct{}
@@ -92,7 +101,7 @@ func (w *Watcher) add(ev detection.Event, p *scriptPart) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	switch {
-	case len(w.events)+w.waiting >= maxBuffered:
+	case len(w.events)+w.waiting >= maxBuffered, ev.IsScriptBlock() && w.bufferedText() >= maxBufferedText:
 		w.dropped++
 	case p != nil:
 		w.addPart(ev, p)
@@ -117,20 +126,55 @@ func (w *Watcher) setState(channel string, state detection.ChannelState) {
 	}
 }
 
-// Take returns what arrived since the last Take: at most detection.MaxEventsPerMessage events, the count dropped over
-// the budget or beyond the buffer, and the state of every channel. Events beyond the message, and those of a script
-// block that is just being logged, stay for the next Take.
-func (w *Watcher) Take() detection.Batch {
+// Take returns what arrived since the last Take: the events that fit into one message, the count dropped over the budget
+// or beyond the buffer, and the state of every channel. Events beyond the message, and a script block that is just being
+// logged, stay for the next Take. scriptText: the hub announced wire.FeatureScriptText and takes long scripts whole.
+func (w *Watcher) Take(scriptText bool) detection.Batch {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	w.releaseLate()
 	b := detection.Batch{Dropped: w.dropped, Channels: slices.Clone(w.channels)}
-	if k := min(len(w.events), detection.MaxEventsPerMessage); k > 0 {
-		b.Events = slices.Clone(w.events[:k])
-		w.events = slices.Clone(w.events[k:])
-	}
 	w.dropped = 0
+	limit := detection.MaxFieldLen
+	if scriptText {
+		limit = detection.MaxScriptTextLen
+	}
+	for size := 0; len(w.events) > 0 && len(b.Events) < detection.MaxEventsPerMessage; {
+		piece, rest := nextPiece(w.events[0], limit)
+		size += jsonLen(piece)
+		if size > maxBatch && len(b.Events) > 0 {
+			break
+		}
+		b.Events = append(b.Events, piece)
+		if rest != nil {
+			w.events[0] = *rest
+		} else {
+			w.events = w.events[1:]
+		}
+	}
+	w.events = slices.Clone(w.events) // the array holds the events taken
 	return b
+}
+
+func jsonLen(ev detection.Event) int {
+	raw, err := json.Marshal(ev)
+	if err != nil {
+		return 0 // no event does that; the message is checked as a whole before it goes out
+	}
+	return len(raw) + 1
+}
+
+func (w *Watcher) bufferedText() int {
+	n := 0
+	for _, ev := range w.events {
+		if ev.IsScriptBlock() {
+			n += len(ev.Fields[detection.ScriptText])
+		}
+	}
+	for _, b := range w.blocks {
+		n += b.raw.Len()
+	}
+	return n
 }
 
 // Done is closed once the watcher has stopped reading and released its subscriptions after its context ended.

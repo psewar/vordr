@@ -190,6 +190,8 @@ func (d *Detection) Take(node string, b detection.Batch) ([]DetectionMatch, erro
 		first time.Time
 		at    time.Time
 		calls []wire.DetectionCallView
+		// script: the record of the last script that matched.
+		script *uint64
 	}
 	hits := map[string]*hit{}
 	var order []string
@@ -201,6 +203,12 @@ func (d *Detection) Take(node string, b detection.Batch) ([]DetectionMatch, erro
 				h = &hit{rule: r}
 				hits[k] = h
 				order = append(order, k)
+			}
+			if ev.IsScriptBlock() {
+				if h.script != nil && *h.script == ev.Record {
+					continue // another piece of the same script: it ran once
+				}
+				h.script = &ev.Record
 			}
 			h.n++
 			if h.n == 1 || ev.Time.Before(h.first) {
@@ -417,8 +425,12 @@ func boundEvents(b *detection.Batch) *outOfBounds {
 			return o
 		}
 		for k, v := range e.Fields {
+			limit := detection.MaxFieldLen
+			if k == detection.ScriptText && e.IsScriptBlock() {
+				limit = detection.MaxScriptTextLen
+			}
 			if o.refuse("events[].fields.name", textBound(k, detection.MaxFieldNameLen)) ||
-				o.refuse("events[].fields.value", lenBound(v, detection.MaxFieldLen)) {
+				o.refuse("events[].fields.value", lenBound(v, limit)) {
 				return o
 			}
 		}

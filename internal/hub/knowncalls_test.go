@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -145,8 +146,11 @@ detection:
   condition: selection
 `
 
+// lastRecord gives every script event its own record, as Windows does.
+var lastRecord atomic.Uint64
+
 func scriptEvent(at time.Time, script, user, path string) detection.Event {
-	return detection.Event{Channel: detection.ScriptBlockChannel, ID: detection.ScriptBlockID, Record: 7, Time: at,
+	return detection.Event{Channel: detection.ScriptBlockChannel, ID: detection.ScriptBlockID, Record: lastRecord.Add(1), Time: at,
 		Script: script, User: user, Fields: map[string]string{"MessageNumber": "2", "MessageTotal": "3",
 			"ScriptBlockText": "start x -WindowStyle Hidden", "Path": path}}
 }
@@ -194,6 +198,36 @@ func TestAKnownScriptCoversOnlyItself(t *testing.T) {
 	}
 	if open != 4 || rest != 1 {
 		t.Fatalf("%d open scripts, %d without a name", open, rest)
+	}
+}
+
+// A script longer than one event may hold comes in pieces of the same record: a rule that matches several of them
+// counts one run. The parts an older agent sends have a record each and count each, as before.
+func TestPiecesOfAScriptCountOnce(t *testing.T) {
+	f, _ := detectionFixture(t)
+	d := f.srv.Detection
+	if err := os.WriteFile(filepath.Join(d.cfg.Rules, "hidden.yml"), []byte(hiddenRule), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.Reload(); err != nil {
+		t.Fatal(err)
+	}
+	const system, file = "S-1-5-18", `C:\p.ps1`
+	script := strings.Repeat("a", detection.MaxScriptLen)
+	piece, harmless, again := scriptEvent(f.now, script, system, file), scriptEvent(f.now, script, system, file),
+		scriptEvent(f.now.Add(time.Second), script, system, file)
+	harmless.Record = piece.Record
+	harmless.Fields[detection.ScriptText] = "nothing"
+	m := take(t, d, piece, harmless, piece, piece, again, again)
+	if len(m) != 1 || m[0].Count != 2 {
+		t.Fatalf("matches %+v", m)
+	}
+	if c := callsOf(t, d); len(c) != 1 || c[0].Count != 2 || !c[0].Last.Equal(again.Time) {
+		t.Fatalf("calls %+v", c)
+	}
+	unnamed := scriptEvent(f.now, "", "", file)
+	if m := take(t, d, unnamed, unnamed, scriptEvent(f.now, "", "", file)); len(m) != 1 || m[0].Count != 2 {
+		t.Fatalf("without a name: %+v", m)
 	}
 }
 

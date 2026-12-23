@@ -37,13 +37,21 @@ Katalogs, sodass Windows jedes andere Ereignis verwirft. Er liest nur Ereignisse
 dem Budget einer Minute werden Ereignisse nicht aufbereitet, sondern als verworfen gezählt; höchstens 1000 warten auf
 den nächsten Stapel. Alle 30 Sekunden schickt er, solange er mit einer Leitstelle verbunden ist, die `detection`
 angekündigt hat, eine Nachricht `events`: die Ereignisse (höchstens 500, je höchstens 64 Felder zu höchstens 4096
-Bytes), die Zahl der verworfenen und den Zustand jedes Kanals (`ok`, `missing`, `denied`, `failed`). Ein Stapel über 2
-MiB wird halbiert, bis er passt; der Rest zählt als verworfen.
+Bytes), die Zahl der verworfenen und den Zustand jedes Kanals (`ok`, `missing`, `denied`, `failed`). Eine Nachricht hat
+höchstens 2 MiB; was nicht passt, wartet auf die nächste.
 
 PowerShell teilt ein langes Skript auf mehrere Ereignisse auf (4104), jedes Mal an anderen Stellen. Der Agent setzt sie
-zusammen und schickt mit jedem den SHA-256 des ganzen Skripts und die SID, unter der es lief
-([ADR-0260](../docs/adr/0260-a-powershell-script-is-known-by-its-whole-text.md)). Ein Skript, das er nicht vollständig
-gelesen hat, bleibt ohne diese Angaben.
+zusammen und schickt ein Ereignis mit dem ganzen Text, damit die Regeln alles davon sehen
+([ADR-0261](../docs/adr/0261-the-rules-see-the-whole-text-of-a-powershell-script.md)):
+
+- Der Text (`ScriptBlockText`) darf bis 256 KiB lang sein. Ein längerer kommt in Stücken dieser Grösse, von denen jedes
+  das letzte Viertel des vorigen wiederholt.
+- Dazu kommen der SHA-256 des ganzen Skripts und die SID, unter der es lief
+  ([ADR-0260](../docs/adr/0260-a-powershell-script-is-known-by-its-whole-text.md)). Ein Skript, das der Agent nicht
+  vollständig gelesen hat, bleibt ohne diese Angaben; die Teile, die er nacheinander gelesen hat, bleiben beisammen.
+- Warten 8 MiB Skripttext, zählen weitere Skripte als verworfen. Andere Ereignisse kommen weiterhin.
+- An eine Leitstelle, die `script_text` nicht angekündigt hat, geht der Text in überlappenden Stücken zu höchstens 4096
+  Bytes.
 
 Der Agentendienst liest Security nur mit den Rechten, die er als Dienst hat; Sysmon wird gelesen, wo es installiert
 ist.
@@ -68,7 +76,8 @@ protokolliert.
 
 Zu jedem Treffer behält die Leitstelle pro Host und Regel: Titel, Stufe, die Tags `attack.*`, Autor und Pfad der Regel,
 die Anzahl, das erste und letzte Mal und vom letzten passenden Ereignis nur die Felder, die die Regel ansieht, auf 512
-Bytes gekürzt. Höchstens 100 Regeln pro Host, die neuesten zuerst; eine Regel, deren letzter Treffer älter als
+Bytes gekürzt. Bei einem Skript ist das sein Anfang, nicht die Stelle, die passte. Die Stücke eines langen Skripts in
+einer Nachricht zählen einmal. Höchstens 100 Regeln pro Host, die neuesten zuerst; eine Regel, deren letzter Treffer älter als
 `keep_days` ist, verschwindet. Das Ereignisprotokoll erhält pro Stapel eine Zeile `detection` mit Regel-IDs, Stufen
 und Anzahlen.
 
@@ -150,7 +159,7 @@ lehnt eine Art ab, die der Host nicht genannt hat.
 
 | Funktion | Wann | Obergrenze |
 |---|---|---|
-| Live-Erkennung | immer, solange eingeschaltet | Budget pro Minute, 1000 gepufferte Ereignisse, eine Nachricht alle 30 s |
+| Live-Erkennung | immer, solange eingeschaltet | Budget pro Minute, 1000 gepufferte Ereignisse mit 8 MiB Skripttext, eine Nachricht von 2 MiB alle 30 s |
 | Webshell-Scan | per Knopf | CPU-Deckel, `max_minutes`, nach dem ersten Lauf nur neue und geänderte Dateien |
 | Durchsicht der Ereignisprotokolle | per Knopf | CPU-Deckel, `max_minutes`, nur die verlangten Stunden |
 | Spuren | per Knopf | CPU-Deckel, `max_minutes`, `min_free_mb` vor dem Start |

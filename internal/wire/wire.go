@@ -21,7 +21,8 @@
 //	                                                 to a hub whose status announced FeatureReadings (ADR-0237)
 //	agent -> hub    events      {events, dropped, channels}  the catalog's Windows events since the last one, every
 //	                                                 EventsInterval; only to a hub whose status announced
-//	                                                 FeatureDetection (ADR-0251)
+//	                                                 FeatureDetection (ADR-0251); long scripts whole only to one
+//	                                                 that announced FeatureScriptText (ADR-0261)
 //	hub   -> agent  watch       {detail}             someone watches the host for the next live.WatchTime; only to an
 //	                                                 agent whose hello named policy.live (ADR-0256)
 //	agent -> hub    live        {cpu, memory, volumes, units}  every few seconds while watched, never otherwise
@@ -133,6 +134,10 @@ const (
 	// FeatureDetection: the hub evaluates Sigma rules on the events of its hosts (ADR-0251). An agent whose agent.yaml
 	// turns detection on reads and sends events only to a hub that announced it, so that nothing is read for nobody.
 	FeatureDetection = "detection"
+	// FeatureScriptText: the hub takes the text of a PowerShell script up to detection.MaxScriptTextLen (ADR-0261). To
+	// one that did not announce it an agent sends the text in pieces of detection.MaxFieldLen: an older hub refuses the
+	// whole message otherwise.
+	FeatureScriptText = "script_text"
 	// FeatureInvestigate: the hub takes PolicySummary.Investigate in the hello and investigate jobs' results
 	// (ADR-0252). Announced in the challenge, like FeatureAck: an older hub refuses a hello with fields it does not know.
 	FeatureInvestigate = "investigate"
