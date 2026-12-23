@@ -174,9 +174,10 @@ health:
 
   The driver compares no versions; an offer is what DSM offers. A file in an unknown form ends the check with
   `device_format_unknown` and the file's name. DSM's check older than `stale_hours`, or one that did not reach the
-  update server, is `device_check_stale`. The package center's list is written when it fetches its sources: older than
-  `stale_hours`, or missing after a start, the fact `sources_unchecked: true` says that updates from other sources are
-  not known. Disks, arrays and the age of DSM's check form the report's source `device-health`, `check_failed` with the
+  update server, is `device_check_stale`. The package center's list is a cache of the last query of it, with the fields
+  that caller asked for; only the package center's own window asks for the upgrades (then every package has
+  `available_operation`). A list without them, older than `stale_hours`, or missing after a start: the fact
+  `sources_unchecked: true` says that updates from other sources are not known. Disks, arrays and the age of DSM's check form the report's source `device-health`, `check_failed` with the
   most urgent code (`raid_degraded`, then `disk_warning`, then `device_check_stale`); the hub counts the updates without
   it, so they stay known beside a problem of the device. There is no configuration backup:
   `check-config` refuses `config_backup` and `install`, an address, credentials and certificate, and `storage.volumes`

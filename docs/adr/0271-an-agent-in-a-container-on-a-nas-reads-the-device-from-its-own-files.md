@@ -76,10 +76,14 @@ Chosen: **option 1**, driver `synology-dsm-files`.
     the list folder below it.
   * The instance compares no versions itself. An offer is what the package center offers. From the daily file it
     takes only a version that differs from the installed one, so a package updated since that check is not listed.
-  * The list of installed packages is only as fresh as the package center's last fetch; it carries the time of it.
-    Its age is reported. When it is older than `stale_hours`, or missing after a start of the NAS, the instance reports
-    the fact `sources_unchecked: true` with its report: the vendor's updates still come daily, those of other sources
-    only after the package center has fetched its lists again.
+  * The list of installed packages is a cache of the last query anyone made of the package center, with the fields
+    that caller asked for (its top-level `additional` is their mask). The package center's own window asks for all of
+    them, the upgrades among them: then every package has `available_operation`, empty where there is no upgrade.
+    Other callers of DSM ask for status and version alone and write the list without it. Only a list with
+    `available_operation` counts for upgrades; one without says nothing about them. It carries the time it was
+    written, and its age is reported. When it carries no upgrades, is older than `stale_hours`, or is missing after a
+    start of the NAS, the instance reports the fact `sources_unchecked: true`: the vendor's updates still come daily,
+    those of other sources only once the package center has written its full list again.
 * **Health.** Disks, arrays and the age of DSM's update check form a source of their own in the report,
   `device-health`, like the configuration backup of other instances: `check_failed` with the most urgent code
   (`raid_degraded`, then `disk_warning`, then `device_check_stale`), all findings in its detail. A failed check of the
@@ -116,8 +120,11 @@ Not chosen:
 * Good, because the NAS shows its DSM and package updates, disks, arrays and volumes in Home Assistant, like a host.
 * Bad, because the files are no interface. A DSM update can change them; the instance then reports
   `device_format_unknown` until a new release reads the new form.
-* Bad, because updates from other sources show only as fresh as the package center's last fetch of its lists. When
-  nothing fetches them, they show `sources_unchecked`, not silence.
+* Bad, because updates from other sources show only as fresh as the package center's last full list. Any other
+  caller of DSM can replace that with one without upgrades, and does so within hours; then they show
+  `sources_unchecked`, not silence. The package center's source lists (`synoserver.filtered.enu`,
+  `otherserver.filtered.enu`) are fetched without its window too, but reading upgrades from them would mean
+  comparing versions, which this decision leaves to DSM.
 * Bad, because a small DSM update without a reboot may leave the mounted version file at the old version until the
   container restarts. That is to be confirmed at such an update.
 * Bad, because the container runs as uid 0. Without capabilities that gives it no more than the mounted files and its

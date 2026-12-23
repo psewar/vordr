@@ -251,10 +251,23 @@ func (f *synologyFiles) updateSetting(st *Status, _ *[]deviceFinding) Result {
 	return Result{}
 }
 
-// pkgList is the package center's list of installed packages, written when it fetches the lists of its sources.
+// pkgList is the package center's list of installed packages: a cache of the last query anyone made of it, with the
+// fields that caller asked for (the top-level "additional" is their mask). The package center itself asks for all of
+// them, every upgrade its sources offer among them; other callers of DSM ask for status and version alone.
 type pkgList struct {
 	Packages  map[string]pkgEntry `json:"packages"`
 	Timestamp json.RawMessage     `json:"timestamp"`
+}
+
+// offersKnown: the list carries the package center's upgrades - every package has available_operation then, empty
+// where there is none. A list without it says nothing about upgrades, so its silence is no "up to date".
+func (l pkgList) offersKnown() bool {
+	for _, e := range l.Packages {
+		if e.Additional != nil && e.Additional.Operation != nil {
+			return true
+		}
+	}
+	return false
 }
 
 type pkgEntry struct {
@@ -262,7 +275,7 @@ type pkgEntry struct {
 	Additional *struct {
 		AutoUpdate          bool `json:"autoupdate"`
 		AutoUpdateImportant bool `json:"autoupdate_important"`
-		Operation           struct {
+		Operation           *struct {
 			Upgrade *struct {
 				Version string `json:"version"`
 			} `json:"upgrade"`
@@ -278,11 +291,13 @@ func (f *synologyFiles) packages(st *Status, _ *[]deviceFinding) Result {
 	if !res.OK() {
 		return res
 	}
-	if !haveList || f.now().Sub(listAt) > f.stale {
+	// A list another caller of DSM wrote carries the installed versions alone: its upgrades are not known either.
+	known := haveList && list.offersKnown()
+	if !known || f.now().Sub(listAt) > f.stale {
 		st.Facts[FactSourcesUnchecked] = "true"
 	}
 	offered := map[string]bool{}
-	if haveList {
+	if known {
 		st.Facts[FactPackageListAt] = listAt.UTC().Format(time.RFC3339)
 		all, important := 0, 0
 		for _, name := range sortedKeys(list.Packages) {
@@ -295,6 +310,9 @@ func (f *synologyFiles) packages(st *Status, _ *[]deviceFinding) Result {
 				all++
 			case e.Additional.AutoUpdateImportant:
 				important++
+			}
+			if e.Additional.Operation == nil {
+				continue
 			}
 			if up := e.Additional.Operation.Upgrade; up != nil && up.Version != "" && up.Version != e.Version {
 				st.Offers = append(st.Offers, Offer{Name: "package " + name, Version: up.Version, From: e.Version})

@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -172,6 +173,31 @@ func TestDSMFilesSourcesUnchecked(t *testing.T) {
 	st, res = d.check()
 	if !res.OK() || st.Facts[FactSourcesUnchecked] != "true" || len(st.Offers) != 4 || st.Offers[0].From != "" {
 		t.Fatalf("no list: %+v %v %+v", res, st.Facts, st.Offers)
+	}
+}
+
+// A list another caller of DSM wrote has the installed versions alone (a smaller field mask, no
+// available_operation): its silence is no "up to date". The daily check's offers stay, with their installed version,
+// and the other sources count as unchecked.
+func TestDSMFilesListWithoutUpgrades(t *testing.T) {
+	d := newDSMFiles(t)
+	d.write(dsmPackageList, `{"additional":"2113664","ignore_hidden":false,"packages":{`+
+		`"ExampleBackup":{"additional":{"install_type":"","status":"running"},"id":"ExampleBackup","version":"2.0.4-0180"},`+
+		`"community-tool":{"additional":{"install_type":"","status":"stopped"},"id":"community-tool","version":"1.4.9-1"},`+
+		`"ExampleSync":{"additional":{"install_type":"","status":"running"},"id":"ExampleSync","version":"4.0.2-0050"}`+
+		`},"timestamp":"`+d.unix(-time.Hour)+`"}`)
+	d.write(dsmAutoUpgrade, testDaily)
+	st, res := d.check()
+	if !res.OK() || st.Facts[FactSourcesUnchecked] != "true" {
+		t.Fatalf("list without upgrades: %+v %v", res, st.Facts)
+	}
+	if _, ok := st.Facts[FactPackagesAutoImport]; ok {
+		t.Errorf("auto-update counts from a list without the flags: %v", st.Facts)
+	}
+	want := []Offer{{Name: "package ExampleBackup", Version: "2.1.0-0200", From: "2.0.4-0180"},
+		{Name: "package ExampleSync", Version: "4.0.3-0051", From: "4.0.2-0050"}}
+	if !slices.Equal(st.Offers, want) {
+		t.Errorf("offers: %+v", st.Offers)
 	}
 }
 

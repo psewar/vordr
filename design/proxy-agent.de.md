@@ -178,9 +178,10 @@ health:
 
   Der Treiber vergleicht keine Versionen; ein Angebot ist, was DSM anbietet. Eine Datei in unbekannter Form beendet die
   Prüfung mit `device_format_unknown` und dem Namen der Datei. DSMs Prüfung älter als `stale_hours`, oder eine, die den
-  Update-Server nicht erreichte, ist `device_check_stale`. Die Liste des Paketzentrums entsteht, wenn es seine Quellen
-  abruft: älter als `stale_hours` oder nach einem Start fehlend, sagt der Fakt `sources_unchecked: true`, dass Updates
-  aus anderen Quellen nicht bekannt sind. Disks, Verbünde und das Alter von DSMs Prüfung bilden die Quelle
+  Update-Server nicht erreichte, ist `device_check_stale`. Die Liste des Paketzentrums ist ein Zwischenspeicher der
+  letzten Abfrage, mit den Feldern, die jener Aufrufer wollte; nur das Fenster des Paketzentrums fragt nach den Upgrades
+  (dann hat jedes Paket `available_operation`). Eine Liste ohne sie, älter als `stale_hours` oder nach einem Start
+  fehlend: Der Fakt `sources_unchecked: true` sagt, dass Updates aus anderen Quellen nicht bekannt sind. Disks, Verbünde und das Alter von DSMs Prüfung bilden die Quelle
   `device-health` des Berichts, `check_failed` mit dem dringendsten Code (`raid_degraded`, dann `disk_warning`, dann
   `device_check_stale`); die Leitstelle zählt die Updates ohne sie, so bleiben sie neben einem Problem des Geräts
   bekannt. Eine Konfigurationssicherung gibt es nicht: `check-config` lehnt `config_backup` und
