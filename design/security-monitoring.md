@@ -59,6 +59,11 @@ Any other value may be up to 96 KiB long, which holds the longest command line o
 
 The agent service reads Security only with the rights it has as a service; Sysmon is read where it is installed.
 
+Rules of the category `ps_module` look at the calls of cmdlets (4103). Windows logs them where the policy *Turn on Module
+Logging* is on, otherwise only a few, such as `Add-Type`. It writes each call to the classic log as well (800), so a call
+takes two events of the budget
+([ADR-0264](../docs/adr/0264-rules-for-module-logging-read-the-event-that-has-their-fields.md)).
+
 ### 2.2 At the hub
 
 `hub.yaml`:

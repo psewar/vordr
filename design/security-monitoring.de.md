@@ -63,6 +63,11 @@ Jeder andere Wert darf bis 96 KiB lang sein; das fasst die längste Befehlszeile
 Der Agentendienst liest Security nur mit den Rechten, die er als Dienst hat; Sysmon wird gelesen, wo es installiert
 ist.
 
+Regeln der Kategorie `ps_module` sehen die Aufrufe von Cmdlets an (4103). Windows protokolliert sie, wo die Richtlinie
+*Modulprotokollierung aktivieren* eingeschaltet ist, sonst nur wenige, etwa `Add-Type`. Es schreibt jeden Aufruf auch in
+das klassische Protokoll (800); ein Aufruf braucht also zwei Ereignisse des Budgets
+([ADR-0264](../docs/adr/0264-rules-for-module-logging-read-the-event-that-has-their-fields.md)).
+
 ### 2.2 An der Leitstelle
 
 `hub.yaml`:

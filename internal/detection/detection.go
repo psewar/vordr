@@ -68,7 +68,7 @@ var Catalog = []Query{
 		4728, 4732, 4738, 4740, 4756, 4768, 4769, 4771, 4776, 4781, 5140,
 	}},
 	{Channel: "System", IDs: []int{104, 7034, 7040, 7045}},
-	{Channel: ScriptBlockChannel, IDs: []int{ScriptBlockID}},
+	{Channel: ScriptBlockChannel, IDs: []int{4103, ScriptBlockID}}, // 4103: a call of a cmdlet (ADR-0264)
 	{Channel: "Windows PowerShell", IDs: []int{400, 403, 600, 800}},
 	{Channel: "Microsoft-Windows-Sysmon/Operational", IDs: []int{
 		1, 2, 6, 8, 9, 10, 11, 12, 13, 14, 15, 17, 18, 19, 20, 21, 23, 24, 25, 26, 27, 28, 29,

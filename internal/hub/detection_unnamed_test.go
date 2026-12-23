@@ -13,9 +13,9 @@ import (
 	"github.com/psewar/vordr/internal/detection"
 )
 
-func unnamedRule(n int, category, detect string) string {
+func syntheticRule(n int, logsource, detect string) string {
 	return fmt.Sprintf("title: Synthetic\nid: 00000000-0000-4000-8000-%012d\nstatus: test\nlevel: high\n"+
-		"logsource: {product: windows, category: %s}\ndetection:\n%s", n, category, detect)
+		"logsource: {product: windows, %s}\ndetection:\n%s", n, logsource, detect)
 }
 
 // A rule on Data matches the classic PowerShell log, and the match keeps the values it looked at under the names the
@@ -23,10 +23,10 @@ func unnamedRule(n int, category, detect string) string {
 func TestAMatchShowsTheValuesWithoutAName(t *testing.T) {
 	rules := t.TempDir()
 	for name, rule := range map[string]string{
-		"400.yml": unnamedRule(400, "ps_classic_start", "  sel:\n    Data|contains: 'HostName=ConsoleHost'\n"+
+		"400.yml": syntheticRule(400, "category: ps_classic_start", "  sel:\n    Data|contains: 'HostName=ConsoleHost'\n"+
 			"  filter:\n    Data|contains: 'HostApplication=powershell'\n  condition: sel and not filter\n"),
-		"600.yml": unnamedRule(600, "ps_classic_provider_start", "  sel:\n    Data|contains|all: ['ProviderName=WSMan', 'Started']\n  condition: sel\n"),
-		"800.yml": unnamedRule(800, "ps_module", "  sel:\n    Data|contains: ['Get-Other', 'Get-Thing']\n  condition: sel\n"),
+		"600.yml": syntheticRule(600, "category: ps_classic_provider_start", "  sel:\n    Data|contains|all: ['ProviderName=WSMan', 'Started']\n  condition: sel\n"),
+		"800.yml": syntheticRule(800, "service: powershell-classic", "  sel:\n    Data|contains: ['Get-Other', 'Get-Thing']\n  condition: sel\n"),
 	} {
 		if err := os.WriteFile(filepath.Join(rules, name), []byte(rule), 0o600); err != nil {
 			t.Fatal(err)
@@ -76,5 +76,39 @@ func TestAMatchShowsTheValuesWithoutAName(t *testing.T) {
 				t.Errorf("%d: %s is %q", m.EventID, name, kept)
 			}
 		}
+	}
+}
+
+// A match on a call of module logging (4103) shows its context and what was called; the event 800 of the same call,
+// which the agent forwards too, does not count again.
+func TestAMatchShowsACallOfModuleLogging(t *testing.T) {
+	rules := t.TempDir()
+	rule := syntheticRule(4103, "category: ps_module", "  sel:\n    Payload|contains: 'Get-Thing'\n"+
+		"  filter:\n    ContextInfo|contains: '= powershell'\n  condition: sel and not filter\n")
+	if err := os.WriteFile(filepath.Join(rules, "4103.yml"), []byte(rule), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	at := time.Date(2026, 5, 20, 12, 0, 0, 0, time.UTC)
+	cfg := DetectionConfig{Rules: rules}
+	cfg.applyDefaults()
+	d, err := NewDetection(t.TempDir(), cfg, func() time.Time { return at }, log.New(io.Discard, "", 0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	const payload = "CommandInvocation(Get-Thing): \"Get-Thing\"\n"
+	call := func(app string) detection.Event {
+		return detection.Event{Channel: detection.ScriptBlockChannel, ID: 4103, Record: 7, Time: at, Fields: map[string]string{
+			"ContextInfo": "Host Name = ConsoleHost\nHost Application = " + app + "\n", "UserData": "", "Payload": payload}}
+	}
+	got := take(t, d, call(`C:\x\other.exe`), call("powershell.exe"),
+		detection.Event{Channel: "Windows PowerShell", ID: 800, Record: 8, Time: at, Fields: map[string]string{
+			"Data1": "Get-Thing", "Data2": "\tHostApplication=C:\\x\\other.exe\n", "Data3": payload}})
+	if len(got) != 1 {
+		t.Fatalf("matches %+v", got)
+	}
+	m := d.View("web").Matches[0]
+	if m.EventID != 4103 || m.Count != 1 || len(m.Fields) != 2 || m.Fields["Payload"] != payload ||
+		!strings.Contains(m.Fields["ContextInfo"], `C:\x\other.exe`) {
+		t.Errorf("match %+v", m)
 	}
 }

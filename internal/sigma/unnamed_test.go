@@ -40,7 +40,6 @@ func TestDataIsEveryValueWithoutAName(t *testing.T) {
 	const (
 		start    = "category: ps_classic_start"
 		provider = "category: ps_classic_provider_start"
-		module   = "category: ps_module"
 		classic  = "service: powershell-classic"
 	)
 	renamed := `
@@ -74,15 +73,15 @@ condition: sel and not filter`
 		{"contains, no value", start, one("Data|contains", "'HostName=Other'"), engineStart("x.exe"), false},
 		{"exact is one whole value", start, one("Data", "none"), engineStart("x.exe"), true},
 		{"exact is not a part", start, one("Data", "'HostName=ConsoleHost'"), engineStart("x.exe"), false},
-		{"startswith", module, one("Data|startswith", "'CommandInvocation(Out-Null)'"), pipeline("a", "x.exe"), true},
+		{"startswith", classic, one("Data|startswith", "'CommandInvocation(Out-Null)'"), pipeline("a", "x.exe"), true},
 		{"cased", start, one("Data|contains|cased", "'hostname=consolehost'"), engineStart("x.exe"), false},
 		{"a text does not run over two values", start, one("Data|contains", "'AvailableNone'"), engineStart("x.exe"), false},
 		{"list, one of them", start, "sel:\n  Data|contains:\n    - 'nowhere'\n    - 'EngineVersion=5.'\ncondition: sel", engineStart("x.exe"), true},
 		{"list, none of them", start, "sel:\n  Data|contains:\n    - 'nowhere'\n    - 'EngineVersion=2.'\ncondition: sel", engineStart("x.exe"), false},
 
 		{"all in one value", start, all("HostName=ConsoleHost", "x.exe"), engineStart("x.exe"), true},
-		{"all in several values", module, all("Get-Thing", "HostName=ConsoleHost", "Out-Null"), pipeline("Get-Thing | Out-Null", "x.exe"), true},
-		{"all, one missing", module, all("Get-Thing", "nowhere"), pipeline("Get-Thing | Out-Null", "x.exe"), false},
+		{"all in several values", classic, all("Get-Thing", "HostName=ConsoleHost", "Out-Null"), pipeline("Get-Thing | Out-Null", "x.exe"), true},
+		{"all, one missing", classic, all("Get-Thing", "nowhere"), pipeline("Get-Thing | Out-Null", "x.exe"), false},
 		{"all and a list", start, "sel:\n  Data|contains|all:\n    - 'Get-WmiObject'\n    - 'Win32_ShadowCopy'\n  Data|contains:\n    - 'Delete()'\n    - 'Remove-WmiObject'\ncondition: sel",
 			engineStart("powershell.exe Get-WmiObject Win32_ShadowCopy | Remove-WmiObject"), true},
 		{"all and a list, no entry of the list", start, "sel:\n  Data|contains|all:\n    - 'Get-WmiObject'\n    - 'Win32_ShadowCopy'\n  Data|contains:\n    - 'Delete()'\n    - 'Remove-WmiObject'\ncondition: sel",
@@ -94,9 +93,9 @@ condition: sel and not filter`
 			"\tHostName=ConsoleHost\r\n\tHostId=00000000-0000-4000-8000-000000000001\r\n\tEngineVersion=5.1.1.1\r\n"), false},
 		{"not, 600, nothing to exclude", provider, wsman, providerStart(`C:\x\other.exe`), true},
 		{"not, 600, excluded", provider, wsman, providerStart("powershell.exe"), false},
-		{"not, 800, excluded by another value", module, "sel:\n  Data|contains: 'Get-Thing'\nfilter:\n  Data|contains: 'HostApplication=powershell'\ncondition: sel and not filter",
+		{"not, 800, excluded by another value", classic, "sel:\n  Data|contains: 'Get-Thing'\nfilter:\n  Data|contains: 'HostApplication=powershell'\ncondition: sel and not filter",
 			pipeline("Get-Thing", "powershell.exe"), false},
-		{"not, 800, nothing to exclude", module, "sel:\n  Data|contains: 'Get-Thing'\nfilter:\n  Data|contains: 'HostApplication=powershell'\ncondition: sel and not filter",
+		{"not, 800, nothing to exclude", classic, "sel:\n  Data|contains: 'Get-Thing'\nfilter:\n  Data|contains: 'HostApplication=powershell'\ncondition: sel and not filter",
 			pipeline("Get-Thing", `C:\x\other.exe`), true},
 		{"service names every classic event", classic, wsman, providerStart(`C:\x\other.exe`), true},
 
