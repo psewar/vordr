@@ -105,6 +105,8 @@ type dropHour struct {
 type DetectionMatch struct {
 	Rule, Level string
 	Count       int
+	// Known: how many of Count a person marked as known (ADR-0259).
+	Known int
 }
 
 // NewDetection loads the rules and what an earlier hub kept in stateDir. A rules folder that cannot be read stops the
@@ -135,6 +137,9 @@ func NewDetection(stateDir string, cfg DetectionConfig, now func() time.Time, lo
 		}
 		if len(h.View.Matches) > wire.MaxDetectionMatches {
 			h.View.Matches = h.View.Matches[:wire.MaxDetectionMatches]
+		}
+		for i := range h.View.Matches {
+			splitOldMatch(&h.View.Matches[i])
 		}
 		d.hosts[node] = &h
 	}
@@ -184,6 +189,7 @@ func (d *Detection) Take(node string, b detection.Batch) ([]DetectionMatch, erro
 		n     int
 		first time.Time
 		at    time.Time
+		calls []wire.DetectionCallView
 	}
 	hits := map[string]*hit{}
 	var order []string
@@ -203,6 +209,7 @@ func (d *Detection) Take(node string, b detection.Batch) ([]DetectionMatch, erro
 			if h.n == 1 || !ev.Time.Before(h.at) {
 				h.ev, h.at = ev, ev.Time
 			}
+			h.calls = addCall(h.calls, callOf(r, ev))
 		}
 	}
 	d.mu.Lock()
@@ -225,6 +232,7 @@ func (d *Detection) Take(node string, b detection.Batch) ([]DetectionMatch, erro
 		}
 	}
 	h.Drops = slices.DeleteFunc(h.Drops, func(x dropHour) bool { return now.Sub(x.Hour) > 24*time.Hour })
+	d.prune(h, now) // first: a known call that returns after keep_days must not find its old mark
 	var out []DetectionMatch
 	for _, k := range order {
 		x := hits[k]
@@ -243,9 +251,18 @@ func (d *Detection) Take(node string, b detection.Batch) ([]DetectionMatch, erro
 		if x.first.Before(m.First) {
 			m.First = x.first
 		}
-		m.Fields = keptFields(x.ev.Fields, matchedFields(x.rule, x.ev))
+		m.Fields = keptFields(x.ev.Fields, shownFields(x.rule, x.ev))
+		// A new slice: views handed out hold the old one.
+		m.Calls = slices.Clone(m.Calls)
+		known := 0
+		for _, c := range x.calls {
+			m.Calls = addCall(m.Calls, c)
+			if i := slices.IndexFunc(m.Calls, func(o wire.DetectionCallView) bool { return o.ID == c.ID }); m.Calls[i].Known != nil {
+				known += c.Count
+			}
+		}
 		h.View.Matches = append(h.View.Matches, m)
-		out = append(out, DetectionMatch{Rule: k, Level: m.Level, Count: x.n})
+		out = append(out, DetectionMatch{Rule: k, Level: m.Level, Count: x.n, Known: known})
 	}
 	d.prune(h, now)
 	return out, saveList(d.file(node), h)
@@ -261,6 +278,7 @@ func (d *Detection) prune(h *hostDetection, now time.Time) {
 	if len(h.View.Matches) > wire.MaxDetectionMatches {
 		h.View.Matches = h.View.Matches[:wire.MaxDetectionMatches]
 	}
+	pruneCalls(h.View.Matches, now, keep)
 }
 
 // View is a host's detection as Home Assistant and other clients see it; nil before its first events.
@@ -417,7 +435,11 @@ func lenBound(s string, max int) string {
 func detectionFields(matches []DetectionMatch) map[string]any {
 	rules := map[string]any{}
 	for _, m := range matches {
-		rules[m.Rule] = map[string]any{"level": m.Level, "count": m.Count}
+		rule := map[string]any{"level": m.Level, "count": m.Count}
+		if m.Known > 0 {
+			rule["known"] = m.Known
+		}
+		rules[m.Rule] = rule
 	}
 	return map[string]any{"rules": rules}
 }

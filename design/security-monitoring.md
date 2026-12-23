@@ -62,12 +62,22 @@ count, the first and last time, and of the last matching event only the fields t
 At most 100 rules per host, newest first; a rule whose last match is older than `keep_days` is gone. The event log gets
 one `detection` line per batch with rule ids, levels and counts.
 
+Of a process start (Security 4688, Sysmon 1) the hub also keeps the program, command line, parent process and user, and
+splits a rule's matches into `calls` ([ADR-0259](../docs/adr/0259-a-match-says-what-ran-and-one-exact-call-can-be-known.md)):
+
+- with an `id`: one exact process start. A client may mark it as known with a reason (`known_call`, roles operate and
+  admin); the mark covers this rule, host, program, command line, parent process and user, and nothing else. It ends
+  when the call did not happen for `keep_days`.
+- without: the rest, such as other events or starts whose command line may be cut.
+
+At most 100 calls with an `id` per host, 50 of them known; beyond that the oldest open ones count with the rest.
+
 ### 2.3 Views
 
 The host view carries `detection`: `last_events`, `channels`, `dropped_at` and `dropped` (last 24 hours), and
-`matches`. The hub view carries `detection` with the number of rules, when they were loaded, and `skipped`. Detection
-is shown, not a problem of the host's updates: the hub cannot tell an attack from an administrator at work. A client
-decides which levels it raises.
+`matches`, each with its `calls`. The hub view carries `detection` with the number of rules, when they were loaded, and
+`skipped`. Detection is shown, not a problem of the host's updates: the hub cannot tell an attack from an administrator
+at work. A client decides which levels it raises; a call that is not known asks for a person.
 
 ## 3. Investigations
 

@@ -59,6 +59,13 @@ func RoleAllowsReleaseHold(role string) bool {
 	return r == RoleOperate || r == RoleAdmin
 }
 
+// RoleAllowsKnownCall reports whether a client with role may mark a call that matched a rule as known (ADR-0259):
+// operate and admin. It only changes the views; nothing of it reaches the host.
+func RoleAllowsKnownCall(role string) bool {
+	r := EffectiveRole(role)
+	return r == RoleOperate || r == RoleAdmin
+}
+
 // RoleAllowsFindings reports whether a client with role may hand the hub the findings list of a host (ADR-0216):
 // operate and admin. The list only changes the views; nothing of it reaches the host.
 func RoleAllowsFindings(role string) bool {

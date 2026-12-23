@@ -39,6 +39,9 @@ func (s *Server) haFeatures(name, fingerprint string) []string {
 	if approved && RoleAllowsReleaseHold(c.Role) {
 		features = append(features, wire.FeatureHoldRelease)
 	}
+	if s.Detection != nil && approved && RoleAllowsKnownCall(c.Role) {
+		features = append(features, wire.FeatureKnownCall)
+	}
 	if s.Security != nil {
 		features = append(features, wire.FeatureFindings) // the role is decided per list: role_forbids
 	}

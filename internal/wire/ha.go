@@ -26,6 +26,9 @@ import (
 //	hub -> ha  approve_host_result {request_id, code}      ok = the waiting host is approved
 //	ha  -> hub hold_release    {request_id, node, to}      only to a hub whose status named FeatureHoldRelease
 //	hub -> ha  hold_release_result {request_id, code}      ok = the release in another branch is held
+//	ha  -> hub known_call      {request_id, node, rule, call, known, reason}  only to a hub whose status named
+//	                                                      FeatureKnownCall
+//	hub -> ha  known_call_result {request_id, code}        ok = the call is marked as known, or no longer
 //	ha  -> hub findings        {request_id, node, findings}  only to a hub whose status named FeatureFindings
 //	hub -> ha  findings_result {request_id, code}          ok = the hub keeps the list and checks it
 //	ha  -> hub watch           {request_id, node, detail}  only to a hub whose status named FeatureLive; holds for
@@ -52,6 +55,8 @@ const (
 	TApproveHostResult   = "approve_host_result"
 	THoldRelease         = "hold_release"
 	THoldReleaseResult   = "hold_release_result"
+	TKnownCall           = "known_call"
+	TKnownCallResult     = "known_call_result"
 	TFindings            = "findings"
 	TFindingsResult      = "findings_result"
 	TWatchResult         = "watch_result"
@@ -73,6 +78,11 @@ const FeatureApproveHost = "approve_host"
 // only in another branch (ADR-0208). Named while the client is approved with role operate or admin; a client sends
 // hold_release only while its last status named it.
 const FeatureHoldRelease = "hold_release"
+
+// FeatureKnownCall, in the status the hub sends a client: this client may mark a call that matched a Sigma rule as known
+// (ADR-0259). Named while the hub evaluates rules and the client is approved with role operate or admin; a client sends
+// known_call only while its last status named it.
+const FeatureKnownCall = "known_call"
 
 // FeatureFindings, in the status the hub sends a client: the hub takes the findings list of a host (ADR-0216). Named
 // to every client while the hub keeps security inventories; the role is decided per list, as for agent_download: a
@@ -227,6 +237,26 @@ type HoldRelease struct {
 
 // HoldReleaseResult answers HoldRelease with a code: ok, or why the hub did not hold the release.
 type HoldReleaseResult struct {
+	T         string `json:"t"`
+	RequestID string `json:"request_id"`
+	Code      string `json:"code"`
+}
+
+// KnownCall marks one exact process start that matched a rule on a host as known, or takes the mark back (ADR-0259).
+// Rule and Call are as the host's view names them (DetectionMatchView.Rule, DetectionCallView.ID); Reason is required
+// with Known and empty without.
+type KnownCall struct {
+	T         string `json:"t"`
+	RequestID string `json:"request_id"`
+	Node      string `json:"node"`
+	Rule      string `json:"rule"`
+	Call      string `json:"call"`
+	Known     bool   `json:"known"`
+	Reason    string `json:"reason,omitempty"`
+}
+
+// KnownCallResult answers KnownCall with a code: ok, or why the hub did not change the mark.
+type KnownCallResult struct {
 	T         string `json:"t"`
 	RequestID string `json:"request_id"`
 	Code      string `json:"code"`

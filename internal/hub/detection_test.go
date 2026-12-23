@@ -185,7 +185,7 @@ func TestDetectionThroughTheHub(t *testing.T) {
 	if m.Count != 2 || m.Level != "high" || m.Author != "someone" || m.Path != "proc/whoami.yml" || m.EventID != 1 ||
 		!m.First.Equal(f.now.Add(-time.Minute)) || !m.Last.Equal(f.now) ||
 		fmt.Sprint(m.Tags) != "[attack.discovery attack.t1033]" ||
-		fmt.Sprint(m.Fields) != `map[Image:C:\Windows\System32\WHOAMI.EXE]` {
+		fmt.Sprint(m.Fields) != `map[CommandLine:C:\Windows\System32\WHOAMI.EXE /all Image:C:\Windows\System32\WHOAMI.EXE User:EXAMPLE\someone]` {
 		t.Fatalf("match %+v", m)
 	}
 	if e := eventOf(t, f, "detection", "web"); !strings.Contains(fmt.Sprint(e["rules"]), "count:2") ||

@@ -243,6 +243,17 @@ func (s *Server) loopHA(sess *haSession) {
 			if sess.conn.Send(res) != nil || res.Code == string(AdminClientNotApproved) {
 				return // as with approve_host: a client that is not approved gets one answer (ADR-0208)
 			}
+		case wire.TKnownCall:
+			var k wire.KnownCall
+			if s.Detection == nil || json.Unmarshal(raw, &k) != nil || !requestIDPattern.MatchString(k.RequestID) ||
+				!nodePattern.MatchString(k.Node) {
+				s.Events.Log("", "ha_protocol_violation", map[string]any{"client": sess.name, "type": t})
+				return
+			}
+			res := s.haKnownCall(sess, k)
+			if sess.conn.Send(res) != nil || res.Code == string(AdminClientNotApproved) {
+				return // as with hold_release: a client that is not approved gets one answer
+			}
 		case wire.TFindings:
 			// The list stays raw until the client and the host are checked (takeFindings).
 			var f findingsMessage

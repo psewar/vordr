@@ -67,12 +67,24 @@ Bytes gekürzt. Höchstens 100 Regeln pro Host, die neuesten zuerst; eine Regel,
 `keep_days` ist, verschwindet. Das Ereignisprotokoll erhält pro Stapel eine Zeile `detection` mit Regel-IDs, Stufen
 und Anzahlen.
 
+Von einem Prozessstart (Security 4688, Sysmon 1) behält die Leitstelle auch Programm, Befehlszeile, Elternprozess und
+Benutzer und teilt die Treffer einer Regel in `calls` auf ([ADR-0259](../docs/adr/0259-a-match-says-what-ran-and-one-exact-call-can-be-known.md)):
+
+- mit einer `id`: ein genauer Prozessstart. Ein Client darf ihn mit einer Begründung als bekannt markieren
+  (`known_call`, Rollen operate und admin); die Markierung gilt für diese Regel, diesen Host, dieses Programm, diese
+  Befehlszeile, diesen Elternprozess und diesen Benutzer, sonst für nichts. Sie endet, wenn der Aufruf `keep_days` lang
+  nicht vorkam.
+- ohne `id`: der Rest, etwa andere Ereignisse oder Starts, deren Befehlszeile gekürzt sein kann.
+
+Höchstens 100 Aufrufe mit `id` pro Host, davon 50 bekannte; darüber zählen die ältesten offenen zum Rest.
+
 ### 2.3 Ansichten
 
 Die Host-Ansicht trägt `detection`: `last_events`, `channels`, `dropped_at` und `dropped` (letzte 24 Stunden) und
-`matches`. Die Ansicht der Leitstelle trägt `detection` mit der Zahl der Regeln, wann sie geladen wurden, und
-`skipped`. Die Erkennung wird gezeigt, ist aber kein Problem der Updates eines Hosts: Die Leitstelle kann einen
-Angriff nicht von gewöhnlicher Administration unterscheiden. Ein Client entscheidet, welche Stufen er meldet.
+`matches`, je mit ihren `calls`. Die Ansicht der Leitstelle trägt `detection` mit der Zahl der Regeln, wann sie
+geladen wurden, und `skipped`. Die Erkennung wird gezeigt, ist aber kein Problem der Updates eines Hosts: Die Leitstelle kann einen
+Angriff nicht von gewöhnlicher Administration unterscheiden. Ein Client entscheidet, welche Stufen er meldet;
+ein Aufruf, der nicht bekannt ist, braucht einen Menschen.
 
 ## 3. Untersuchungen
 

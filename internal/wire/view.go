@@ -127,10 +127,37 @@ type DetectionMatchView struct {
 	First   time.Time         `json:"first"`
 	Last    time.Time         `json:"last"`
 	Fields  map[string]string `json:"fields,omitempty"`
+	// Calls splits Count by what ran (ADR-0259), the newest last first: one entry for each process start told apart, one
+	// without id for the rest. Absent from a hub before it.
+	Calls []DetectionCallView `json:"calls,omitempty"`
 }
 
-// MaxDetectionMatches bounds DetectionView.Matches.
-const MaxDetectionMatches = 100
+// DetectionCallView is a part of a rule's matches: with an ID, one exact process start - program, command line, parent
+// process and user - which known_call can mark as known; without, everything else. Whatever is not Known asks for a
+// person.
+type DetectionCallView struct {
+	ID     string              `json:"id,omitempty"`
+	Known  *DetectionKnownView `json:"known,omitempty"`
+	Count  int                 `json:"count"`
+	First  time.Time           `json:"first"`
+	Last   time.Time           `json:"last"`
+	Fields map[string]string   `json:"fields,omitempty"`
+}
+
+// DetectionKnownView: who marked a call as known, when and why.
+type DetectionKnownView struct {
+	By     string    `json:"by"`
+	At     time.Time `json:"at"`
+	Reason string    `json:"reason"`
+}
+
+// MaxDetectionMatches bounds DetectionView.Matches. MaxDetectionCalls bounds the calls with an ID of one host over all
+// its rules, MaxDetectionKnown those marked as known: a snapshot of all hosts must stay within MaxMessage.
+const (
+	MaxDetectionMatches = 100
+	MaxDetectionCalls   = 100
+	MaxDetectionKnown   = 50
+)
 
 // InvestigationView is the last investigate job of one kind on a host (ADR-0252): who started it, its code, and with a
 // result, what the tool found. Running is true while the job runs; Code is then empty.
