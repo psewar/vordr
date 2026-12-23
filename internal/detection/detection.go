@@ -7,6 +7,9 @@ import "time"
 
 // Event is one Windows event as the agent forwards it. Fields holds the named values of EventData or UserData; an
 // event without names (classic providers) has them as Data1, Data2, ... in their order.
+//
+// A PowerShell script that Windows logs in several events arrives as one: the first of them, with the text of all as
+// ScriptText. A text longer than the hub takes arrives in pieces that overlap, with the same Record (ADR-0261).
 type Event struct {
 	Channel  string            `json:"channel"`
 	ID       int               `json:"id"`
@@ -20,11 +23,15 @@ type Event struct {
 	User   string `json:"user,omitempty"`
 }
 
-// ScriptBlockChannel and ScriptBlockID: where PowerShell logs the scripts it runs.
+// ScriptBlockChannel and ScriptBlockID: where PowerShell logs the scripts it runs; ScriptText is the field with the text.
 const (
 	ScriptBlockChannel = "Microsoft-Windows-PowerShell/Operational"
 	ScriptBlockID      = 4104
+	ScriptText         = "ScriptBlockText"
 )
+
+// IsScriptBlock says whether e is a script that PowerShell logged.
+func (e Event) IsScriptBlock() bool { return e.Channel == ScriptBlockChannel && e.ID == ScriptBlockID }
 
 // ChannelState says whether the agent can read a channel of the catalog.
 type ChannelState string
@@ -79,11 +86,14 @@ const (
 	MaxFields           = 64
 	MaxFieldNameLen     = 64
 	MaxFieldLen         = 4096
-	MaxChannelLen       = 128
-	MaxProviderLen      = 128
-	MaxScriptLen        = 64  // a SHA-256 in hex
-	MaxUserLen          = 184 // the longest SID
-	MaxChannels         = 32
+	// MaxScriptTextLen bounds the ScriptText of a script block instead of MaxFieldLen, at a hub that announced
+	// wire.FeatureScriptText. Written as JSON, where one character can take six bytes, it still fits into one message.
+	MaxScriptTextLen = 256 << 10
+	MaxChannelLen    = 128
+	MaxProviderLen   = 128
+	MaxScriptLen     = 64  // a SHA-256 in hex
+	MaxUserLen       = 184 // the longest SID
+	MaxChannels      = 32
 	// DefaultEventsPerMinute and MaxEventsPerMinute: the agent's budget (agent.yaml detection.max_events_per_minute).
 	// What comes beyond it in a minute is not read further but counted as dropped, so that a flood of events costs the
 	// host no more than the budget.

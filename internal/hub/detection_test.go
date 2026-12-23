@@ -110,6 +110,20 @@ func TestEventsAreRefusedWhole(t *testing.T) {
 		"line breaks": {func(b *detection.Batch) { b.Events[0].Fields["ScriptBlockText"] = "a\nb\tc" }, "", ""},
 		"too many":    {func(b *detection.Batch) { b.Events = make([]detection.Event, detection.MaxEventsPerMessage+1) }, "events", dropTooMany},
 		"long value":  {func(b *detection.Batch) { b.Events[0].Fields["Image"] = textOf(detection.MaxFieldLen + 1) }, "events[].fields.value", dropTooLong},
+		"whole script": {func(b *detection.Batch) {
+			b.Events[0] = scriptEvent(at, "", "", "")
+			b.Events[0].Fields[detection.ScriptText] = textOf(detection.MaxScriptTextLen)
+		}, "", ""},
+		"script too long": {func(b *detection.Batch) {
+			b.Events[0] = scriptEvent(at, "", "", "")
+			b.Events[0].Fields[detection.ScriptText] = textOf(detection.MaxScriptTextLen + 1)
+		}, "events[].fields.value", dropTooLong},
+		"long path of a script": {func(b *detection.Batch) {
+			b.Events[0] = scriptEvent(at, "", "", textOf(detection.MaxFieldLen+1))
+		}, "events[].fields.value", dropTooLong},
+		"long script text in another event": {func(b *detection.Batch) {
+			b.Events[0].Fields[detection.ScriptText] = textOf(detection.MaxFieldLen + 1)
+		}, "events[].fields.value", dropTooLong},
 		"bad name":    {func(b *detection.Batch) { b.Events[0].Fields["a\x1b"] = "x" }, "events[].fields.name", dropCharacters},
 		"bad id":      {func(b *detection.Batch) { b.Events[0].ID = -1 }, "events[].id", dropValue},
 		"bad channel": {func(b *detection.Batch) { b.Events[0].Channel = "a\nb" }, "events[].channel", dropCharacters},
@@ -162,7 +176,7 @@ func detectionFixture(t *testing.T) (*viewFixture, string) {
 // at, counted per rule; they survive a restart of the hub, age out after keep_days and go with the host.
 func TestDetectionThroughTheHub(t *testing.T) {
 	f, dir := detectionFixture(t)
-	if !slices.Contains(f.srv.features(), wire.FeatureDetection) {
+	if !slices.Contains(f.srv.features(), wire.FeatureDetection) || !slices.Contains(f.srv.features(), wire.FeatureScriptText) {
 		t.Fatalf("features %v", f.srv.features())
 	}
 	if v := f.srv.HubView(nil).Detection; v == nil || v.Rules != 1 || v.Skipped["level"] != 1 {
@@ -265,7 +279,7 @@ func TestDetectionKeepsTheNewest(t *testing.T) {
 // A hub without detection never announced it: an agent that sends events anyway breaks the protocol.
 func TestEventsWithoutTheFeature(t *testing.T) {
 	f := newViewFixture(t)
-	if slices.Contains(f.srv.features(), wire.FeatureDetection) {
+	if slices.Contains(f.srv.features(), wire.FeatureDetection) || slices.Contains(f.srv.features(), wire.FeatureScriptText) {
 		t.Fatal("announced without detection")
 	}
 	ts := httptest.NewServer(f.srv.Handler())

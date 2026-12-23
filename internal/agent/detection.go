@@ -12,7 +12,7 @@ import (
 
 // EventSource is what Detection needs of winevents.Watcher; tests put a fake in its place.
 type EventSource interface {
-	Take() detection.Batch
+	Take(scriptText bool) detection.Batch
 }
 
 // Detection forwards the catalog's Windows events to a hub that evaluates Sigma rules on them (ADR-0251). The reading
@@ -50,15 +50,19 @@ func (c *Client) forwardEvents(ctx context.Context, send func(any) error) {
 		case <-ctx.Done():
 			return
 		case <-t.C:
-			if send(eventsMessage(src.Take())) != nil {
+			if send(c.nextEvents(src)) != nil {
 				return
 			}
 		}
 	}
 }
 
-// eventsMessage fits a batch into the hub's bounds (wire.MaxEvents, detection.MaxDropped): the newest events that do not
-// fit are counted as dropped, as the budget would have.
+func (c *Client) nextEvents(src EventSource) wire.Events {
+	return eventsMessage(src.Take(c.hubAccepts(wire.FeatureScriptText)))
+}
+
+// eventsMessage holds a batch to the hub's bounds (wire.MaxEvents, detection.MaxDropped). The reader already hands out
+// what fits; should it not, the newest events are counted as dropped, as the budget would have.
 func eventsMessage(b detection.Batch) wire.Events {
 	msg := wire.Events{T: wire.TEvents, Batch: b}
 	for len(msg.Events) > 0 {

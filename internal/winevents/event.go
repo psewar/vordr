@@ -81,6 +81,10 @@ func parseEvent(channel string, raw []byte) (detection.Event, *scriptPart, bool)
 				unnamed++
 				name = "Data" + strconv.Itoa(unnamed)
 			}
+			if name == detection.ScriptText && ev.IsScriptBlock() {
+				f.put(name, d.Value) // Take cuts it into pieces
+				continue
+			}
 			f.add(name, d.Value)
 		}
 	}
@@ -97,7 +101,9 @@ func parseEvent(channel string, raw []byte) (detection.Event, *scriptPart, bool)
 
 type fields map[string]string
 
-func (f fields) add(name, value string) {
+func (f fields) add(name, value string) { f.put(name, cut(value, detection.MaxFieldLen)) }
+
+func (f fields) put(name, value string) {
 	name = cut(name, detection.MaxFieldNameLen)
 	if len(f) >= detection.MaxFields || name == "" {
 		return
@@ -105,7 +111,7 @@ func (f fields) add(name, value string) {
 	if _, seen := f[name]; seen {
 		return
 	}
-	f[name] = cut(value, detection.MaxFieldLen)
+	f[name] = value
 }
 
 // cut shortens s to at most n bytes without splitting a character.

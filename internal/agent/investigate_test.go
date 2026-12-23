@@ -152,9 +152,24 @@ func TestEventsMessageFits(t *testing.T) {
 	}
 }
 
-type fakeEventSource struct{ batches chan detection.Batch }
+// The reader cuts long scripts for a hub that did not announce that it takes them whole.
+func TestEventsAskForWhatTheHubTakes(t *testing.T) {
+	c, src := &Client{}, &fakeEventSource{}
+	for _, f := range [][]string{{wire.FeatureDetection}, {wire.FeatureDetection, wire.FeatureScriptText}, nil} {
+		c.setFeatures(f)
+		if m := c.nextEvents(src); m.T != wire.TEvents || src.scriptText != slices.Contains(f, wire.FeatureScriptText) {
+			t.Errorf("hub with %v: whole texts %v", f, src.scriptText)
+		}
+	}
+}
 
-func (f *fakeEventSource) Take() detection.Batch {
+type fakeEventSource struct {
+	batches    chan detection.Batch
+	scriptText bool
+}
+
+func (f *fakeEventSource) Take(scriptText bool) detection.Batch {
+	f.scriptText = scriptText
 	select {
 	case b := <-f.batches:
 		return b

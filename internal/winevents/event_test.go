@@ -72,7 +72,7 @@ func TestParseEventWithoutFields(t *testing.T) {
 func TestParseEventCutsNamesAndValues(t *testing.T) {
 	long := strings.Repeat("n", detection.MaxFieldNameLen+10)
 	value := strings.Repeat("a", detection.MaxFieldLen-1) + "é" + "tail"
-	raw := eventXML("4104", `<EventData><Data Name="`+long+`">v</Data><Data Name="ScriptBlockText">`+value+
+	raw := eventXML("4104", `<EventData><Data Name="`+long+`">v</Data><Data Name="Path">`+value+
 		`</Data></EventData>`)
 	ev, _, ok := parseEvent("Microsoft-Windows-PowerShell/Operational", []byte(raw))
 	if !ok {
@@ -81,7 +81,7 @@ func TestParseEventCutsNamesAndValues(t *testing.T) {
 	if ev.Fields[long[:detection.MaxFieldNameLen]] != "v" {
 		t.Fatalf("name not cut: %v", len(ev.Fields))
 	}
-	got := ev.Fields["ScriptBlockText"]
+	got := ev.Fields["Path"]
 	if got != strings.Repeat("a", detection.MaxFieldLen-1) {
 		t.Fatalf("value cut to %d bytes, want %d without the split character", len(got), detection.MaxFieldLen-1)
 	}

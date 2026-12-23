@@ -40,7 +40,7 @@ func waitFor(t *testing.T, w *Watcher, done func(detection.Batch) bool) detectio
 	t.Helper()
 	var all detection.Batch
 	for deadline := time.Now().Add(15 * time.Second); time.Now().Before(deadline); time.Sleep(100 * time.Millisecond) {
-		b := w.Take()
+		b := w.Take(true)
 		all.Events = append(all.Events, b.Events...)
 		all.Dropped += b.Dropped
 		all.Channels = b.Channels
@@ -72,7 +72,7 @@ func TestStartReadsANewEvent(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	w := Start(ctx, []detection.Query{{Channel: "Application", IDs: []int{id}}}, 0, nil)
-	if got := states(w.Take())["Application"]; got != detection.ChannelOK {
+	if got := states(w.Take(true))["Application"]; got != detection.ChannelOK {
 		t.Fatalf("Application: %s", got)
 	}
 	writeEvents(t, id, marker)
@@ -129,7 +129,7 @@ func TestStartReportsAMissingChannel(t *testing.T) {
 		{Channel: "Vordr-Test-Not-There/Operational", IDs: []int{1}},
 		{Channel: "Application", IDs: []int{1}},
 	}, 0, nil)
-	got := states(w.Take())
+	got := states(w.Take(true))
 	if got["Vordr-Test-Not-There/Operational"] != detection.ChannelMissing || got["Application"] != detection.ChannelOK {
 		t.Fatalf("states %v", got)
 	}
@@ -139,7 +139,7 @@ func TestStartWithTheCatalog(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	w := Start(ctx, detection.Catalog, 0, nil)
-	b := w.Take()
+	b := w.Take(true)
 	if len(b.Channels) != len(detection.Catalog) {
 		t.Fatalf("channels %v", b.Channels)
 	}
@@ -195,7 +195,8 @@ func TestSubscribeRefusesAQueryOverTheEventLogLimit(t *testing.T) {
 	}
 }
 
-// PowerShell splits the same script at another length with each run; the agent names it the same each time.
+// PowerShell splits the same script at another length with each run; the agent sends it as one event with the same text
+// and name each time.
 func TestARealScriptHasOneName(t *testing.T) {
 	marker := "vordr-script-" + strconv.FormatInt(time.Now().UnixNano(), 36)
 	var text strings.Builder
@@ -209,7 +210,7 @@ func TestARealScriptHasOneName(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	w := Start(ctx, []detection.Query{{Channel: detection.ScriptBlockChannel, IDs: []int{detection.ScriptBlockID}}}, 0, nil)
-	if got := states(w.Take())[detection.ScriptBlockChannel]; got != detection.ChannelOK {
+	if got := states(w.Take(true))[detection.ScriptBlockChannel]; got != detection.ChannelOK {
 		t.Skipf("%s: %s", detection.ScriptBlockChannel, got)
 	}
 	const runs = 3
@@ -220,12 +221,16 @@ func TestARealScriptHasOneName(t *testing.T) {
 		}
 	}
 	time.Sleep(2 * time.Second) // the log writes with a delay
-	blocks, names := map[string]int{}, map[string]int{}
-	for b := w.Take(); len(b.Events) > 0; b = w.Take() {
+	blocks, names, texts := map[string]int{}, map[string]int{}, map[string]int{}
+	for b := w.Take(true); len(b.Events) > 0; b = w.Take(true) {
 		for _, ev := range b.Events {
 			if strings.Contains(ev.Fields["ScriptBlockText"], marker) {
 				blocks[ev.Fields["ScriptBlockId"]]++
 				names[ev.Script]++
+				texts[ev.Fields["ScriptBlockText"]]++
+				if !strings.Contains(ev.Fields["ScriptBlockText"], marker+" < & > \u00e4 1199'") {
+					t.Errorf("the end is missing: %d bytes", len(ev.Fields["ScriptBlockText"]))
+				}
 			}
 		}
 	}
@@ -233,7 +238,12 @@ func TestARealScriptHasOneName(t *testing.T) {
 		t.Skip("this host does not log script blocks")
 	}
 	t.Logf("events per run %v, names %v", blocks, names)
-	if len(blocks) != runs || len(names) != 1 || names[""] > 0 {
-		t.Fatalf("%d runs with the names %v", len(blocks), names)
+	if len(blocks) != runs || len(names) != 1 || names[""] > 0 || len(texts) != 1 {
+		t.Fatalf("%d runs with the names %v and %d texts", len(blocks), names, len(texts))
+	}
+	for id, n := range blocks {
+		if n != 1 {
+			t.Errorf("run %s: %d events", id, n)
+		}
 	}
 }
