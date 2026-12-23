@@ -170,7 +170,8 @@ health:
   |---|---|
   | `etc.defaults/VERSION` | das installierte DSM, als `<Version>-<Build> Update <n>` |
   | `var/update/check_result/update` | ein Angebot "DSM", wenn DSMs eigene Prüfung eines fand; `security` aus seinem Typ |
-  | `run/synopkg/pkglist/installed.enu` | ein Angebot `package <Name>` je Upgrade, das das Paketzentrum anbietet, aus jeder Quelle, ab der installierten Version; wie viele Pakete sich selbst aktualisieren |
+  | `run/synopkg/pkglist/installed.enu` | die installierten Versionen; hat das Fenster des Paketzentrums sie geschrieben, ein Angebot `package <Name>` je Upgrade, das es anbietet, aus jeder Quelle, und wie viele Pakete sich selbst aktualisieren |
+  | `run/synopkg/pkglist/synoserver.filtered.enu`, `otherserver.filtered.enu` | die Versionen, die der Server des Herstellers und die anderen Quellen anbieten: wo die volle Liste nicht entscheidet, ein Angebot je installiertem Paket mit einer neueren stabilen Version |
   | `var/cache/synopkg/notification/autoupgrade.syno` | die tägliche Prüfung der Pakete des Herstellers: ein Angebot, das die Liste darüber noch nicht hat, weggelassen, sobald die Liste seine Version als installiert zeigt |
   | `usr/syno/etc/update.conf` | Fakt `dsm_autoupdate_type`; `self_update` bleibt unbekannt, die Datei sagt nicht klar, ob DSM installiert |
   | `run/synostorage/disks/<Disk>/` | `disk_warning`, wenn ein Zustand des Speicher-Managers nicht `normal` ist; die Temperatur als Fakt |
@@ -180,8 +181,11 @@ health:
   Prüfung mit `device_format_unknown` und dem Namen der Datei. DSMs Prüfung älter als `stale_hours`, oder eine, die den
   Update-Server nicht erreichte, ist `device_check_stale`. Die Liste des Paketzentrums ist ein Zwischenspeicher der
   letzten Abfrage, mit den Feldern, die jener Aufrufer wollte; nur das Fenster des Paketzentrums fragt nach den Upgrades
-  (dann hat jedes Paket `available_operation`). Eine Liste ohne sie, älter als `stale_hours` oder nach einem Start
-  fehlend: Der Fakt `sources_unchecked: true` sagt, dass Updates aus anderen Quellen nicht bekannt sind. Disks, Verbünde und das Alter von DSMs Prüfung bilden die Quelle
+  (dann hat jedes Paket `available_operation`). Wo sie keine hat oder älter als die Quellenlisten ist, entscheiden die
+  Quellenlisten: je installiertem Paket die neueste stabile Version, die neuer als die installierte ist, verglichen
+  nach den Zahlengruppen mit Punkten und dem Build (eine andere Form wird in `packages_uncompared` gezählt, nicht
+  verglichen). Ist, was entscheidet, älter als `stale_hours`, oder entscheidet nichts: Der Fakt
+  `sources_unchecked: true` sagt, dass Updates aus anderen Quellen nicht bekannt sind. Disks, Verbünde und das Alter von DSMs Prüfung bilden die Quelle
   `device-health` des Berichts, `check_failed` mit dem dringendsten Code (`raid_degraded`, dann `disk_warning`, dann
   `device_check_stale`); die Leitstelle zählt die Updates ohne sie, so bleiben sie neben einem Problem des Geräts
   bekannt. Eine Konfigurationssicherung gibt es nicht: `check-config` lehnt `config_backup` und

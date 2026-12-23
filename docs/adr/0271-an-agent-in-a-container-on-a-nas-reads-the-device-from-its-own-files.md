@@ -62,7 +62,8 @@ Chosen: **option 1**, driver `synology-dsm-files`.
   |---|---|---|
   | Installed DSM | `/etc.defaults/VERSION` (the file only) | `Status.Installed` |
   | DSM update offered | `/var/update/check_result/update` | an `Offer` "DSM", with `Security` when its type says so |
-  | Packages and their updates, every source | `/run/synopkg/pkglist/installed.enu` | one `Offer` "package <name>" per offered upgrade, with `From`; per package whether it updates itself |
+  | Packages and their updates, every source | `/run/synopkg/pkglist/installed.enu` | the installed versions; with the package center's full list one `Offer` "package <name>" per offered upgrade, with `From`, and per package whether it updates itself |
+  | Versions the sources offer | `/run/synopkg/pkglist/synoserver.filtered.enu`, `otherserver.filtered.enu` | where the full list does not decide, an `Offer` per installed package with a newer stable version |
   | Vendor package updates, daily | `/var/cache/synopkg/notification/autoupgrade.syno` | an `Offer` for a vendor package the list above does not offer yet |
   | DSM's update setting | `/usr/syno/etc/update.conf` | `Facts`; `SelfUpdate` only where the file says it plainly |
   | Disks | `/run/synostorage/disks/<disk>/` | problem `disk_warning` when DSM judges a disk not normal |
@@ -74,16 +75,26 @@ Chosen: **option 1**, driver `synology-dsm-files`.
     old one. The version file is the exception, because its folder holds DSM's whole configuration. The package
     center's lists live in a memory file system that DSM fills anew after each start: `/run/synopkg` is mounted, not
     the list folder below it.
-  * The instance compares no versions itself. An offer is what the package center offers. From the daily file it
-    takes only a version that differs from the installed one, so a package updated since that check is not listed.
+  * Where DSM has decided, the instance takes that: the full list's upgrades and DSM's update check. From the daily
+    file it takes only a version that differs from the installed one, so a package updated since that check is not
+    listed.
   * The list of installed packages is a cache of the last query anyone made of the package center, with the fields
     that caller asked for (its top-level `additional` is their mask). The package center's own window asks for all of
     them, the upgrades among them: then every package has `available_operation`, empty where there is no upgrade.
     Other callers of DSM ask for status and version alone and write the list without it. Only a list with
     `available_operation` counts for upgrades; one without says nothing about them. It carries the time it was
     written, and its age is reported. When it carries no upgrades, is older than `stale_hours`, or is missing after a
-    start of the NAS, the instance reports the fact `sources_unchecked: true`: the vendor's updates still come daily,
-    those of other sources only once the package center has written its full list again.
+    start of the NAS, the full list does not decide.
+  * The package center fetches its source lists also without its window, before it writes the list of installed
+    packages: the vendor's server and the other sources, filtered for this device and DSM, per package the stable
+    and the beta versions. Where the full list does not decide, or is older than these lists, the instance offers per
+    installed package the newest stable version that is newer than the installed one. It compares as DSM's versions
+    are built: the dotted number groups from the left, a missing one as 0, then the build after the dash. A version in
+    any other form is not compared and counted in the fact `packages_uncompared`. An installed beta ahead of the
+    stable version is no offer. A source list without a single version is `device_format_unknown`: reading on would
+    report nothing as up to date.
+  * When what decides is older than `stale_hours`, or nothing does (no list after a start of the NAS, no source
+    lists), the instance reports the fact `sources_unchecked: true`: the vendor's updates still come daily.
 * **Health.** Disks, arrays and the age of DSM's update check form a source of their own in the report,
   `device-health`, like the configuration backup of other instances: `check_failed` with the most urgent code
   (`raid_degraded`, then `disk_warning`, then `device_check_stale`), all findings in its detail. A failed check of the
@@ -120,11 +131,11 @@ Not chosen:
 * Good, because the NAS shows its DSM and package updates, disks, arrays and volumes in Home Assistant, like a host.
 * Bad, because the files are no interface. A DSM update can change them; the instance then reports
   `device_format_unknown` until a new release reads the new form.
-* Bad, because updates from other sources show only as fresh as the package center's last full list. Any other
-  caller of DSM can replace that with one without upgrades, and does so within hours; then they show
-  `sources_unchecked`, not silence. The package center's source lists (`synoserver.filtered.enu`,
-  `otherserver.filtered.enu`) are fetched without its window too, but reading upgrades from them would mean
-  comparing versions, which this decision leaves to DSM.
+* Bad, because where the source lists decide, the instance compares versions itself. A package of a third party with
+  a version scheme of its own is not compared (counted, not offered); one whose scheme reads as numbers but is not
+  ordered that way could be offered wrongly. The full list, where it decides, is DSM's own comparison.
+* Bad, because the list of installed packages is a cache any caller of DSM rewrites with the fields it wants; the
+  full one, with DSM's own decision, lasts only until the next such call.
 * Bad, because a small DSM update without a reboot may leave the mounted version file at the old version until the
   container restarts. That is to be confirmed at such an update.
 * Bad, because the container runs as uid 0. Without capabilities that gives it no more than the mounted files and its
@@ -135,7 +146,9 @@ Not chosen:
 
 * `internal/target`: tests per file with synthetic content: an update offered and none, package upgrades from the
   vendor and from another source, a vendor update only in the daily file, a package updated since that check, the
-  update setting, the list missing and stale, disks normal and not, arrays degraded and complete with the system partitions of
+  update setting, the list missing and stale, a list without upgrades, the source lists deciding over a partial or
+  older list and not over a newer full one, versions compared and not, a source list without versions, disks normal
+  and not, arrays degraded and complete with the system partitions of
   empty slots, an unknown key, a missing file and a stale check.
 * `internal/policy`: `check-config` accepts the instance with `root` and volumes, and refuses install, config backup,
   reboot, apps, a `systemd` or `docker` health check, an address and credentials for this driver.

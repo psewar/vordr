@@ -285,3 +285,94 @@ func TestParseMdstat(t *testing.T) {
 		t.Fatal("text that is not mdstat")
 	}
 }
+
+// testFeed: a source list as the package center keeps it, stable apart from beta, per package id.
+func testFeed(stable string) string {
+	return `{"beta":{"ExampleBackup":{"beta":true,"version":"2.2.0-0300"}},"stable":{` + stable + `}}`
+}
+
+// Where the list carries no upgrades, the source lists the package center fetched decide (ADR-0271): a stable version
+// newer than the installed one, from either list, the newest of them; an older one (a beta installed ahead) is no
+// offer, a version in another form is counted, not compared. The daily check adds what they do not have.
+func TestDSMFilesOffersFromTheSourceLists(t *testing.T) {
+	d := newDSMFiles(t)
+	d.write(dsmPackageList, `{"additional":"2113664","packages":{`+
+		`"ExampleBackup":{"additional":{"status":"running"},"version":"2.0.4-0180"},`+
+		`"community-tool":{"additional":{"status":"stopped"},"version":"4.25.9.0-4"},`+
+		`"ocr-tool":{"additional":{"status":"running"},"version":"1.9.99.5"},`+
+		`"ahead-tool":{"additional":{"status":"running"},"version":"3.1.0-2"},`+
+		`"odd-tool":{"additional":{"status":"running"},"version":"1.0.0-1"},`+
+		`"ExampleSync":{"additional":{"status":"running"},"version":"4.0.2-0050"}`+
+		`},"timestamp":"`+d.unix(-3*time.Hour)+`"}`)
+	d.write(dsmVendorFeed, testFeed(`"ExampleBackup":{"beta":false,"version":"2.1.0-0200"},"ExampleViewer":{"version":"9.0.0-1"}`))
+	d.write(dsmOtherFeed, testFeed(`"community-tool":{"version":"4.26.270-5"},"ocr-tool":{"version":"2.2.0"},`+
+		`"ahead-tool":{"version":"3.0.9-9"},"odd-tool":{"version":"1.1.0-rc1"},"no-version":{"desc":"x"}`))
+	d.write(dsmAutoUpgrade, testDaily)
+	st, res := d.check()
+	if !res.OK() {
+		t.Fatalf("check: %+v", res)
+	}
+	want := []Offer{{Name: "package ExampleBackup", Version: "2.1.0-0200", From: "2.0.4-0180"},
+		{Name: "package community-tool", Version: "4.26.270-5", From: "4.25.9.0-4"},
+		{Name: "package ocr-tool", Version: "2.2.0", From: "1.9.99.5"},
+		{Name: "package ExampleSync", Version: "4.0.3-0051", From: "4.0.2-0050"}}
+	if !slices.Equal(st.Offers, want) {
+		t.Errorf("offers: %+v", st.Offers)
+	}
+	if st.Facts[FactSourcesUnchecked] != "" || st.Facts[FactPackagesUncompared] != "1" ||
+		st.Facts[FactPackageSourcesAt] == "" || st.Facts[FactPackageListAt] != "" {
+		t.Errorf("facts: %v", st.Facts)
+	}
+	d.age(dsmOtherFeed, 100*time.Hour) // the older list counts
+	if st, _ := d.check(); st.Facts[FactSourcesUnchecked] != "true" {
+		t.Errorf("an old source list: %v", st.Facts)
+	}
+}
+
+// A full list at least as new as the source lists is DSM's own decision; one older than them gives way to them.
+func TestDSMFilesFullListOrSourceLists(t *testing.T) {
+	d := newDSMFiles(t) // the full list: ExampleBackup and community-tool offered, written 2 h ago
+	d.write(dsmPackageList, strings.Replace(testList, "TIMESTAMP", d.unix(-30*time.Minute), 1))
+	d.write(dsmOtherFeed, testFeed(`"ExampleSync":{"version":"4.0.9-0090"}`)) // written 1 h ago
+	st, res := d.check()
+	if !res.OK() || len(st.Offers) != 2 || st.Facts[FactPackageListAt] == "" {
+		t.Fatalf("the newer full list decides: %+v %+v %v", res, st.Offers, st.Facts)
+	}
+	d.write(dsmPackageList, strings.Replace(testList, "TIMESTAMP", d.unix(-3*time.Hour), 1))
+	st, _ = d.check()
+	if want := []Offer{{Name: "package ExampleSync", Version: "4.0.9-0090", From: "4.0.2-0050"}}; !slices.Equal(st.Offers, want) {
+		t.Errorf("the newer source list decides: %+v", st.Offers)
+	}
+}
+
+func TestDSMFilesSourceListFormat(t *testing.T) {
+	for name, body := range map[string]string{"not json": `{"stable":`, "no stable": `{"beta":{}}`,
+		"no versions": `{"stable":{"a":{"ver":"1.0"},"b":{"desc":"x"}}}`} {
+		d := newDSMFiles(t)
+		d.write(dsmOtherFeed, body)
+		if _, res := d.check(); res.Code != protocol.CodeDeviceFormatUnknown || !strings.Contains(res.Detail, "otherserver") {
+			t.Errorf("%s: %+v", name, res)
+		}
+	}
+}
+
+func TestNewerPackageVersion(t *testing.T) {
+	for _, tc := range []struct {
+		a, b      string
+		newer, ok bool
+	}{
+		{"2.2.0", "1.9.99.5", true, true},
+		{"4.26.270-5", "4.25.9.0-4", true, true},
+		{"4.0.4-27894", "4.0.3-27892", true, true},
+		{"1.0.1-2", "1.0-10", true, true}, // the version before the build
+		{"1.0-10", "1.0.0-9", true, true}, // a missing group is 0
+		{"2.0.0-0317", "2.0.0-0317", false, true},
+		{"3.0.9-9", "3.1.0-2", false, true},
+		{"1.1.0-rc1", "1.0.0-1", false, false},
+		{"v2", "1", false, false},
+	} {
+		if newer, ok := newerVersion(tc.a, tc.b); newer != tc.newer || ok != tc.ok {
+			t.Errorf("%s over %s: %v %v", tc.a, tc.b, newer, ok)
+		}
+	}
+}

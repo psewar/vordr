@@ -166,7 +166,8 @@ health:
   |---|---|
   | `etc.defaults/VERSION` | the installed DSM, as `<version>-<build> Update <n>` |
   | `var/update/check_result/update` | an offer "DSM" when DSM's own check found one; `security` from its type |
-  | `run/synopkg/pkglist/installed.enu` | one offer `package <name>` per upgrade the package center offers, every source, from the installed version; how many packages update themselves |
+  | `run/synopkg/pkglist/installed.enu` | the installed versions; when the package center's window wrote it, one offer `package <name>` per upgrade it offers, every source, and how many packages update themselves |
+  | `run/synopkg/pkglist/synoserver.filtered.enu`, `otherserver.filtered.enu` | the versions the vendor's server and the other sources offer: where the full list does not decide, an offer per installed package with a newer stable version |
   | `var/cache/synopkg/notification/autoupgrade.syno` | the daily check of the vendor's packages: an offer the list above does not have yet, left out once the list shows its version installed |
   | `usr/syno/etc/update.conf` | fact `dsm_autoupdate_type`; `self_update` stays unknown, the file does not say plainly whether DSM installs |
   | `run/synostorage/disks/<disk>/` | `disk_warning` when a state of the storage manager is not `normal`; the temperature as a fact |
@@ -176,8 +177,10 @@ health:
   `device_format_unknown` and the file's name. DSM's check older than `stale_hours`, or one that did not reach the
   update server, is `device_check_stale`. The package center's list is a cache of the last query of it, with the fields
   that caller asked for; only the package center's own window asks for the upgrades (then every package has
-  `available_operation`). A list without them, older than `stale_hours`, or missing after a start: the fact
-  `sources_unchecked: true` says that updates from other sources are not known. Disks, arrays and the age of DSM's check form the report's source `device-health`, `check_failed` with the
+  `available_operation`). Where it has none, or is older than the source lists, the source lists decide: per installed
+  package the newest stable version newer than the installed one, compared by the dotted number groups and the build
+  (another form is counted in `packages_uncompared`, not compared). What decides older than `stale_hours`, or nothing
+  at all: the fact `sources_unchecked: true` says that updates from other sources are not known. Disks, arrays and the age of DSM's check form the report's source `device-health`, `check_failed` with the
   most urgent code (`raid_degraded`, then `disk_warning`, then `device_check_stale`); the hub counts the updates without
   it, so they stay known beside a problem of the device. There is no configuration backup:
   `check-config` refuses `config_backup` and `install`, an address, credentials and certificate, and `storage.volumes`

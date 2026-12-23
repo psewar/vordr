@@ -48,6 +48,8 @@ const (
 	dsmUpdateConf   = "usr/syno/etc/update.conf"
 	dsmAutoUpgrade  = "var/cache/synopkg/notification/autoupgrade.syno"
 	dsmPackageList  = "run/synopkg/pkglist/installed.enu"
+	dsmVendorFeed   = "run/synopkg/pkglist/synoserver.filtered.enu"
+	dsmOtherFeed    = "run/synopkg/pkglist/otherserver.filtered.enu"
 	dsmDisks        = "run/synostorage/disks"
 	maxDeviceFile   = 8 << 20 // the package list is the largest, some hundred KB
 	maxDisks        = 64
@@ -57,7 +59,8 @@ const (
 // DSMFiles: what synology-dsm-files reads below root, the files and the disks' folder - what a container must mount
 // read-only (deploy/nas/compose.yaml, checked by its test).
 func DSMFiles() []string {
-	return []string{dsmVersionFile, dsmCheckFile, dsmUpdateConf, dsmAutoUpgrade, dsmPackageList, dsmDisks}
+	return []string{dsmVersionFile, dsmCheckFile, dsmUpdateConf, dsmAutoUpgrade, dsmPackageList, dsmVendorFeed,
+		dsmOtherFeed, dsmDisks}
 }
 
 // Facts the driver reports beside the firmware's (source.Report.Facts).
@@ -65,8 +68,10 @@ const (
 	FactDSMCheckedAt       = "dsm_checked_at"      // RFC 3339: when DSM's own update check last wrote its result
 	FactDSMReboot          = "dsm_reboot"          // with an offered DSM update: DSM's word for the restart it needs
 	FactDSMAutoUpdateType  = "dsm_autoupdate_type" // DSM's own update setting, as update.conf names it
-	FactPackageListAt      = "package_list_at"     // RFC 3339: when the package center last fetched its sources
-	FactSourcesUnchecked   = "sources_unchecked"   // "true": the package center's list is old or missing
+	FactPackageListAt      = "package_list_at"     // RFC 3339: the package center's full list, when it decides
+	FactPackageSourcesAt   = "package_sources_at"  // RFC 3339: the older source list, when they decide
+	FactSourcesUnchecked   = "sources_unchecked"   // "true": what decides is old, or nothing does
+	FactPackagesUncompared = "packages_uncompared" // packages whose version is in no form the driver compares
 	FactPackagesAutoAll    = "packages_autoupdate_all"
 	FactPackagesAutoImport = "packages_autoupdate_important"
 	FactRaidArrays         = "raid_arrays" // data arrays found, the system partitions not counted
@@ -283,21 +288,29 @@ type pkgEntry struct {
 	} `json:"additional"`
 }
 
-// packages: the upgrades the package center offers, every source, and those of the daily auto-update check (vendor
-// packages only) that the list does not offer yet. The driver compares no versions: an offer is what DSM offers, and
-// one of the daily check is left out once the list shows its version installed.
+// packages: the package updates, from what DSM keeps. The package center's full list (written by its own window) is
+// DSM's own decision for every source; where it is missing, carries no upgrades, or is older than the source lists
+// the package center fetched since, the source lists decide: a stable version newer than the installed one. Last,
+// the daily auto-update check of the vendor's packages adds what neither has, unless the list shows its version
+// installed.
 func (f *synologyFiles) packages(st *Status, _ *[]deviceFinding) Result {
 	list, listAt, haveList, res := f.packageList()
 	if !res.OK() {
 		return res
 	}
-	// A list another caller of DSM wrote carries the installed versions alone: its upgrades are not known either.
-	known := haveList && list.offersKnown()
-	if !known || f.now().Sub(listAt) > f.stale {
-		st.Facts[FactSourcesUnchecked] = "true"
+	feeds, feedsAt, haveFeeds, res := f.packageFeeds()
+	if !res.OK() {
+		return res
 	}
 	offered := map[string]bool{}
-	if known {
+	offer := func(name, version, from string) {
+		st.Offers = append(st.Offers, Offer{Name: "package " + name, Version: version, From: from})
+		offered[name] = true
+	}
+	// A list another caller of DSM wrote carries the installed versions alone: its upgrades are not known there.
+	fromList := haveList && list.offersKnown() && (!haveFeeds || !listAt.Before(feedsAt))
+	switch {
+	case fromList:
 		st.Facts[FactPackageListAt] = listAt.UTC().Format(time.RFC3339)
 		all, important := 0, 0
 		for _, name := range sortedKeys(list.Packages) {
@@ -315,12 +328,41 @@ func (f *synologyFiles) packages(st *Status, _ *[]deviceFinding) Result {
 				continue
 			}
 			if up := e.Additional.Operation.Upgrade; up != nil && up.Version != "" && up.Version != e.Version {
-				st.Offers = append(st.Offers, Offer{Name: "package " + name, Version: up.Version, From: e.Version})
-				offered[name] = true
+				offer(name, up.Version, e.Version)
 			}
 		}
 		st.Facts[FactPackagesAutoAll] = strconv.Itoa(all)
 		st.Facts[FactPackagesAutoImport] = strconv.Itoa(important)
+		if f.now().Sub(listAt) > f.stale {
+			st.Facts[FactSourcesUnchecked] = "true"
+		}
+	case haveList && haveFeeds:
+		st.Facts[FactPackageSourcesAt] = feedsAt.UTC().Format(time.RFC3339)
+		uncompared := 0
+		for _, name := range sortedKeys(list.Packages) {
+			installed, best := list.Packages[name].Version, ""
+			for _, v := range feeds[name] {
+				newer, ok := newerVersion(v, installed)
+				if !ok {
+					uncompared++
+					break
+				}
+				if newer && (best == "" || mustNewer(v, best)) {
+					best = v
+				}
+			}
+			if best != "" {
+				offer(name, best, installed)
+			}
+		}
+		if uncompared > 0 {
+			st.Facts[FactPackagesUncompared] = strconv.Itoa(uncompared)
+		}
+		if f.now().Sub(feedsAt) > f.stale {
+			st.Facts[FactSourcesUnchecked] = "true"
+		}
+	default:
+		st.Facts[FactSourcesUnchecked] = "true"
 	}
 	data, _, exists, res := f.read(dsmAutoUpgrade)
 	if !res.OK() || !exists {
@@ -337,10 +379,105 @@ func (f *synologyFiles) packages(st *Status, _ *[]deviceFinding) Result {
 		case haveList && !installed: // removed since the check
 		case haveList && e.Version == daily[name]: // updated since the check
 		default:
-			st.Offers = append(st.Offers, Offer{Name: "package " + name, Version: daily[name], From: e.Version})
+			offer(name, daily[name], e.Version)
 		}
 	}
 	return Result{}
+}
+
+// pkgFeed is one source list the package center fetched, filtered for this device and DSM: per package id the
+// versions it offers, stable apart from beta.
+type pkgFeed struct {
+	Stable map[string]struct {
+		Version json.RawMessage `json:"version"`
+	} `json:"stable"`
+}
+
+// packageFeeds reads the source lists of the vendor's server and the other sources: per package the stable versions
+// they offer, and when the older of the two was fetched. A list that is not there leaves the other on its own; none
+// is no list. An entry without a version as a string is left out: a third party's source may carry anything.
+func (f *synologyFiles) packageFeeds() (map[string][]string, time.Time, bool, Result) {
+	out := map[string][]string{}
+	var at time.Time
+	have := false
+	for _, rel := range []string{dsmVendorFeed, dsmOtherFeed} {
+		data, mod, exists, res := f.read(rel)
+		if !res.OK() {
+			return nil, time.Time{}, false, res
+		}
+		if !exists {
+			continue
+		}
+		var feed pkgFeed
+		if err := json.Unmarshal(data, &feed); err != nil {
+			return nil, time.Time{}, false, formatUnknown(rel, err.Error())
+		}
+		if feed.Stable == nil {
+			return nil, time.Time{}, false, formatUnknown(rel, "no stable packages")
+		}
+		versions := 0
+		for id, e := range feed.Stable {
+			var v string
+			if json.Unmarshal(e.Version, &v) == nil && v != "" {
+				out[id] = append(out[id], v)
+				versions++
+			}
+		}
+		if versions == 0 && len(feed.Stable) > 0 {
+			// Not one version: the list's form has changed, and reading on would report nothing as up to date.
+			return nil, time.Time{}, false, formatUnknown(rel, "no package with a version")
+		}
+		if !have || mod.Before(at) {
+			at = mod
+		}
+		have = true
+	}
+	return out, at, have, Result{}
+}
+
+// packageVersion: a package version as DSM's packages write it, number groups with dots and a build after a dash
+// ("4.0.3-27892", "1.9.99.5"). Anything else is not compared.
+var packageVersion = regexp.MustCompile(`^[0-9]{1,9}(\.[0-9]{1,9})*(-[0-9]{1,9})?$`)
+
+// newerVersion reports whether package version a is newer than b: the dotted groups from the left, a missing one
+// counting as 0, then the build. ok is false when either is not in that form.
+func newerVersion(a, b string) (newer, ok bool) {
+	if !packageVersion.MatchString(a) || !packageVersion.MatchString(b) {
+		return false, false
+	}
+	ga, ba := versionGroups(a)
+	gb, bb := versionGroups(b)
+	for i := range max(len(ga), len(gb)) {
+		x, y := 0, 0
+		if i < len(ga) {
+			x = ga[i]
+		}
+		if i < len(gb) {
+			y = gb[i]
+		}
+		if x != y {
+			return x > y, true
+		}
+	}
+	return ba > bb, true
+}
+
+// mustNewer: newerVersion for two versions already found comparable.
+func mustNewer(a, b string) bool {
+	newer, _ := newerVersion(a, b)
+	return newer
+}
+
+// versionGroups: the dotted groups and the build (0 without one). The form is checked first: every part is a number
+// of at most nine digits.
+func versionGroups(v string) (groups []int, build int) {
+	ver, b, _ := strings.Cut(v, "-")
+	for _, g := range strings.Split(ver, ".") {
+		n, _ := strconv.Atoi(g)
+		groups = append(groups, n)
+	}
+	build, _ = strconv.Atoi(b)
+	return groups, build
 }
 
 // packageList reads the package center's list and the time it carries; without one, the file's.
