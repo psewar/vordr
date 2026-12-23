@@ -233,6 +233,10 @@ type Packages struct {
 	// with outdated - ask their registries, anonymously, whether a tag was rebuilt or a newer tag of the same form
 	// exists (ADR-0113). Default off: it is new network traffic from the host. Only reported, never updated.
 	Containers bool `yaml:"containers"`
+	// ContainerEngine: where the images are read instead of the engine's socket - an allowlist proxy that lets
+	// through the container list and the image inspect only, http://<name>:<port> on a network of the agent's
+	// container (ADR-0272). Only for an instance that reads its appliance's files, which never holds the socket.
+	ContainerEngine string `yaml:"container_engine"`
 }
 
 // Matches reports whether a location id is named by one of the patterns (an id, or one with "*").
@@ -573,6 +577,16 @@ func (c *Config) applyDefaults() {
 	if c.GuestBackup != nil && c.GuestBackup.TimeoutMin == 0 {
 		c.GuestBackup.TimeoutMin = defaultTimeoutMin
 	}
+	if c.Target.FromFiles() && p.Containers {
+		// On its appliance the inventory holds the appliance's images alone (ADR-0272): nothing of the container's.
+		on, off := true, false
+		if p.Inventory == nil {
+			p.Inventory = &on
+		}
+		if p.Detect == nil {
+			p.Detect = &off
+		}
+	}
 	if c.Target != nil {
 		// An instance reports on its appliance, not on the container it runs in: no local packages unless asked.
 		if p.Inventory == nil {
@@ -824,6 +838,23 @@ func (c *Config) Validate() []Issue {
 	}
 	if h := c.Packages.OutdatedHours; h < minOutdatedHours || h > maxOutdatedHoursValue {
 		add("packages.outdated_hours", "must be between %d and %d", minOutdatedHours, maxOutdatedHoursValue)
+	}
+	if e := c.Packages.ContainerEngine; e != "" || (c.Target.FromFiles() && c.Packages.Containers) {
+		u, err := url.Parse(e)
+		switch {
+		case !c.Target.FromFiles():
+			add("packages.container_engine", "only for an instance that reads its device's files (%s); any other "+
+				"host reads the engine's socket", strings.Join(FileDrivers, ", "))
+		case e == "":
+			add("packages.container_engine", "is required with packages.containers: the images are read through an "+
+				"allowlist proxy, never the engine's socket (ADR-0272)")
+		case !c.Packages.Containers:
+			add("packages.container_engine", "only with packages.containers: true")
+		case err != nil || u.Scheme != "http" || u.Hostname() == "" || u.Port() == "" || u.User != nil ||
+			(u.Path != "" && u.Path != "/") || u.RawQuery != "" || u.Fragment != "":
+			add("packages.container_engine", "must be http://<name>:<port> without a path: the proxy on the internal "+
+				"network of the agent's container")
+		}
 	}
 	if c.Packages.Containers {
 		switch {
@@ -1117,7 +1148,17 @@ func (c *Config) validateInstance() []Issue {
 	if len(c.Apps) > 0 {
 		add("apps", "an instance has no apps; they would be the container's")
 	}
-	if c.Packages.InventoryOn() {
+	switch p := c.Packages; {
+	case c.Target.FromFiles() && p.Containers:
+		// The inventory of an instance on its appliance holds the appliance's images alone (ADR-0272).
+		if p.DetectOn() {
+			add("packages.detect", "the inventory holds the device's images only - leave detect out")
+		}
+		if len(p.Locations) > 0 || len(p.Update) > 0 || len(p.AllowScripts) > 0 || len(p.AllowSdist) > 0 {
+			add("packages", "the inventory holds the device's images only - leave locations, update, allow_scripts "+
+				"and allow_sdist out")
+		}
+	case p.InventoryOn():
 		add("packages.inventory", "an instance reports its appliance, not the container's packages - leave it out")
 	}
 	for i, h := range c.Health {

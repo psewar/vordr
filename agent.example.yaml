@@ -96,6 +96,8 @@ packages:
                                         # with outdated, ask their registries anonymously for rebuilds and newer tags
                                         # of the same form; Linux only (ADR-0113). Only reported, unless
                                         # install.allowed_scopes names Compose services (ADR-0119)
+# container_engine: http://engine-proxy:2375   # only for target.driver synology-dsm-files: the images through the
+                                        # allowlist proxy of deploy/nas, list and image inspect alone (ADR-0272)
 
 # Windows: the security inventory - .NET runtimes and who uses them, OpenSSL libraries, installed products and winget's
 # packages (design/security-findings.md) - sent after each check to a hub that takes it; the hub checks the findings

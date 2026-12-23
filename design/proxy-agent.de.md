@@ -186,6 +186,21 @@ health:
   bekannt. Eine Konfigurationssicherung gibt es nicht: `check-config` lehnt `config_backup` und
   `install` ab, eine Adresse, Zugangsdaten und Zertifikat, und `storage.volumes` ohne `path`; die eigene Wurzel des
   Containers und `/boot` werden nicht gemeldet.
+
+  Die Images der Container auf dem NAS kommen über einen Allowlist-Proxy neben der Instanz
+  ([ADR-0272](../docs/adr/0272-container-images-through-an-allowlist-proxy-read-from-the-list-alone.md)): Er hält den
+  Socket der Engine und lässt die Liste der laufenden Container und die Inspektion eines Images über seine ID durch,
+  sonst nichts (`deploy/nas/haproxy.cfg`). Die Instanz liest die Images allein aus diesen beiden:
+
+  ```yaml
+  packages:
+    containers: true
+    container_engine: http://engine-proxy:2375   # der Proxy im internen Netz; nie der Socket
+  ```
+
+  Der Bestand enthält dann allein die Images des Geräts; `check-config` lehnt damit `detect`, `locations` und
+  Paket-Updates ab, Installationen von Images und `docker`-Gesundheitsprüfungen. Die Pakete in den Images bleiben
+  unbekannt, und ein Image, dessen Tag seit dem Start seines Containers verschoben wurde, zählt als `skipped`.
 - **Fakten** kommen vom Treiber: Produkt und Firmware als `os`, der Treiber als `os_id`, Modell, Update-Kanal, ob das
   Gerät sich selbst aktualisiert, Zeit und Prüfsumme der letzten Konfigurationssicherung. Das Hello nennt `os` und
   `os_version` so, wie das Gerät beim Start der Instanz antwortete; jede Prüfung, auf die das Gerät antwortet, nennt sie

@@ -1938,6 +1938,10 @@ entry in `install.allowed_scopes`, Vördr only reports and pulls, starts or chan
     has no reference and counts as `skipped`.
   - State instead of error text: `no_engine` (no socket), `engine_unreachable` (socket there, engine does not answer).
     A container that disappears between the list and the query (404) is missing by itself only.
+  - Through an allowlist proxy (`packages.container_engine`, only for an instance on a NAS): the images come from the
+    container list and the image inspect by id alone, never a container's inspect or archive; a proxy that does not
+    answer is `engine_unreachable`
+    ([ADR-0272](../docs/adr/0272-container-images-through-an-allowlist-proxy-read-from-the-list-alone.md)).
 - **Location in the inventory:** `containers`, kind `container`, ecosystem `oci`. The agent sends it only to a hub that
   announces the feature `containers` ([ADR-0067](../docs/adr/0067-hub-announces-features.md)): An older hub would
   otherwise count the images among the pip/npm packages and take the findings as unknown.

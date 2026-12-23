@@ -40,7 +40,7 @@ How does the agent get the images of the NAS, without the socket and without the
 
 ## Considered Options
 
-1. **An allowlist proxy** in the agent's Compose project: it holds the socket, lets four exact requests through and
+1. **An allowlist proxy** in the agent's Compose project: it holds the socket, lets two exact requests through and
    refuses everything else. The agent reads the list and the images alone, without the inspect.
 2. **The same proxy, with the inspect allowed.**
 3. **A general socket proxy** that opens sections of the API, such as `CONTAINERS=1`.
@@ -53,20 +53,20 @@ How does the agent get the images of the NAS, without the socket and without the
 Chosen: **option 1**.
 
 * **Proxy.** A container of the official HAProxy image with a fixed configuration in `deploy/`. It holds the socket and
-  lets through only, with any API version prefix:
-  * `GET /_ping` and `GET /version`;
+  lets through only, with or without an API version prefix and without a query:
   * `GET /containers/json`;
   * `GET /images/sha256:<64 hex digits>/json`.
 
-  Everything else, other methods included, gets 403. The proxy sits on an internal network of the Compose project with
+  Everything else, other methods (`HEAD` too) included, gets 403. The proxy sits on an internal network of the Compose project with
   the agent alone: no published port, no route out.
-* **Agent.** `packages.containers` takes `engine: http://<name>:<port>` for the driver `synology-dsm-files` only. Plain
-  HTTP, because the internal network has two members and no other way in. On any other host the engine stays the local
-  socket.
-* **List alone.** With `engine` the agent builds its report from `/containers/json` and the image inspect by id, and
+* **Agent.** `packages.container_engine: http://<name>:<port>` names the proxy, for the driver `synology-dsm-files`
+  only, and with it `packages.containers` is allowed there. Plain HTTP, because the internal network has two members
+  and no other way in. On any other host the engine stays the local socket. The inventory of such an instance holds the
+  device's images alone: `detect`, `locations` and package updates are refused.
+* **List alone.** With `container_engine` the agent builds its report from `/containers/json` and the image inspect by id, and
   never asks for a container's inspect or archive:
   * the image reference is the list's `Image`. Where the engine shows an id there, because the tag was moved since,
-    the image is reported as `reference_unknown`, not compared;
+    the image is counted as skipped, as one created from an id is today, and not compared;
   * the image's digests and creation time come from the image inspect, as before;
   * Compose project and service come from the list's labels.
 * **What needs more stays off** for this driver, and `check-config` refuses it: installs of images
@@ -86,21 +86,23 @@ Not chosen:
 
 ### Consequences
 
-* Good, because neither the agent nor the network reaches the engine beyond four requests, and no secret of a container
+* Good, because neither the agent nor the network reaches the engine beyond two requests, and no secret of a container
   passes the proxy.
 * Good, because outdated and rebuilt images of the NAS show in Home Assistant as for any host.
 * Bad, because the proxy container holds the socket. Its configuration is fixed, it has no port and talks only to the
   agent, but a flaw in HAProxy would reach the socket.
 * Bad, because an image whose tag was moved since its container started is not compared until the container is
   recreated.
+* Neutral: a proxy that is down or refuses is `engine_unreachable`; there is no socket that could be missing.
 * Bad, because the NAS gets no image installs by button and no vulnerabilities inside images.
-* Neutral: `/_ping` and `/version` let the agent tell "no engine" from "proxy refuses", as fixed codes.
 
 ### Confirmation
 
 * `internal/images`: against the test engine, the list-only path reports name, reference, digests and project, sends
-  no request for an inspect or an archive, and reports `reference_unknown` for an id in place of a reference.
-* `deploy/`: a test runs the proxy configuration against a recorded engine and checks that the four requests pass, and
-  that an inspect, an archive, a `POST` and a path with a reference in place of an id are refused.
-* `internal/policy`: `check-config` accepts `engine` for `synology-dsm-files` and refuses it for other drivers and
-  hosts, a non-HTTP address, image installs and `docker` health checks with it.
+  no request for an inspect or an archive, and counts an id in place of a reference as skipped.
+* `deploy/nas`: a test reads the allowlist of `haproxy.cfg` and checks that the two requests pass, and that an inspect,
+  an archive, a `POST`, a `HEAD`, a query and a path with a reference in place of an id are refused. With
+  `VORDR_TEST_DOCKER=1` it runs the real proxy in the HAProxy image in front of a recorded engine and checks the same,
+  and that nothing refused reaches the engine.
+* `internal/policy`: `check-config` accepts `container_engine` for `synology-dsm-files` and refuses it for other
+  drivers and hosts, a non-HTTP address or one with a path, image installs and `docker` health checks with it.

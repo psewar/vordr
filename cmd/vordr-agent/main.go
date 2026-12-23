@@ -691,6 +691,9 @@ func runAgentCtx(ctx context.Context, path string, toFile bool, onClient func(*a
 			if len(cfg.Storage.Volumes) > 0 {
 				client.Readings = agent.Readings(cfg)
 			}
+			if cfg.Packages.Containers { // the device's images, through the allowlist proxy (ADR-0272)
+				client.Inventory = agent.Inventory(cfg, cfg.StateDir, version, logger, time.Now)
+			}
 		}
 		logger.Printf("vordr-agent %s, node %s for %s at %s, fingerprint %s, hub %s, verbs %v", version, cfg.Node,
 			cfg.Target.Driver, where, id.Fingerprint(), cfg.Hub.URL, client.Verbs())

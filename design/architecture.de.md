@@ -2005,6 +2005,10 @@ Aktualisieren von Compose-Diensten auf den Neubau ihres Tags per Knopf
     angelegt wurde, hat keine Referenz und zählt als `skipped`.
   - Zustand statt Fehlertext: `no_engine` (kein Socket), `engine_unreachable` (Socket da, Engine antwortet nicht).
     Ein Container, der zwischen Liste und Abfrage verschwindet (404), fehlt nur selbst.
+  - Über einen Allowlist-Proxy (`packages.container_engine`, nur für eine Instanz auf einem NAS): Die Images kommen
+    allein aus der Containerliste und der Inspektion des Images über seine ID, nie aus der Inspektion oder dem Archiv
+    eines Containers; ein Proxy, der nicht antwortet, ist `engine_unreachable`
+    ([ADR-0272](../docs/adr/0272-container-images-through-an-allowlist-proxy-read-from-the-list-alone.md)).
 - **Ort im Bestand:** `containers`, Art `container`, Ökosystem `oci`. Der Agent schickt ihn nur einer Leitstelle, die
   das Merkmal `containers` ankündigt ([ADR-0067](../docs/adr/0067-hub-announces-features.md)): Eine ältere Leitstelle
   zählte die Images sonst zu den pip/npm-Paketen und hielte die Funde für unbekannt.

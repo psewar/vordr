@@ -181,6 +181,21 @@ health:
   it, so they stay known beside a problem of the device. There is no configuration backup:
   `check-config` refuses `config_backup` and `install`, an address, credentials and certificate, and `storage.volumes`
   without `path`; the container's own root and `/boot` are not reported.
+
+  The images of the containers on the NAS come through an allowlist proxy beside the instance
+  ([ADR-0272](../docs/adr/0272-container-images-through-an-allowlist-proxy-read-from-the-list-alone.md)): it holds the
+  engine's socket and lets through the list of the running containers and an image's inspect by its id, nothing else
+  (`deploy/nas/haproxy.cfg`). The instance reads the images from these two alone:
+
+  ```yaml
+  packages:
+    containers: true
+    container_engine: http://engine-proxy:2375   # the proxy on the internal network; never the socket
+  ```
+
+  The inventory then holds the device's images alone; `check-config` refuses `detect`, `locations` and package updates
+  with it, image installs and `docker` health checks. The packages inside the images stay unknown, and an image whose
+  tag was moved since its container started counts as skipped.
 - **Facts** come from the driver: product and firmware as `os`, the driver as `os_id`, model, update channel, whether
   the device updates itself, time and checksum of the last configuration backup. The hello names `os` and
   `os_version` as the device answered at the instance's start; each check the device answers names them again among
