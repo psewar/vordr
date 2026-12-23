@@ -291,7 +291,7 @@ func TestSkipped(t *testing.T) {
 		{"network connection", ruleYAML("category: network_connection", "sel:\n  A: x\ncondition: sel"), ReasonNotCovered},
 		{"security id outside the catalog", ruleYAML("service: security", "sel:\n  EventID: 4663\ncondition: sel"), ReasonNotCovered},
 		{"application", ruleYAML("service: application", "sel:\n  A: x\ncondition: sel"), ReasonNotCovered},
-		{"ps_module ids", ruleYAML("category: ps_module", "sel:\n  EventID: 4103\ncondition: sel"), ReasonNotCovered},
+		{"ps_module ids", ruleYAML("category: ps_module", "sel:\n  EventID: 800\ncondition: sel"), ReasonNotCovered},
 	}
 	for _, c := range cases {
 		if _, got := Parse([]byte(c.y), Medium); got != c.want {
@@ -316,6 +316,8 @@ func TestTargets(t *testing.T) {
 		{"category: process_creation", "sel:\n  A: x\ncondition: sel", []string{chSysmon + "/1", "Security/4688"}},
 		{"category: registry_event", "sel:\n  A: x\ncondition: sel", []string{chSysmon + "/12", chSysmon + "/13", chSysmon + "/14"}},
 		{"category: ps_script", "sel:\n  A: x\ncondition: sel", []string{chPowerShell + "/4104"}},
+		{"category: ps_module", "sel:\n  A: x\ncondition: sel", []string{chPowerShell + "/4103"}},
+		{"service: powershell-classic", "sel:\n  EventID: 800\ncondition: sel", []string{chPSClassic + "/800"}},
 		{"service: system", "sel:\n  A: x\ncondition: sel", []string{"System/104", "System/7034", "System/7040", "System/7045"}},
 		{"service: security", "sel:\n  EventID:\n    - 4624\n    - 4663\ncondition: sel", []string{"Security/4624"}},
 		{"service: security", "sel:\n  EventID: 4624\nsel2:\n  EventID: 4625\ncondition: 1 of sel*", []string{"Security/4624", "Security/4625"}},

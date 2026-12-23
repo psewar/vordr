@@ -66,7 +66,7 @@ var categories = map[string][]target{
 	"file_block_shredding":      sysmon(28),
 	"file_executable_detected":  sysmon(29),
 	"ps_script":                 {{chPowerShell, []int{4104}}},
-	"ps_module":                 {{chPSClassic, []int{800}}},
+	"ps_module":                 {{chPowerShell, []int{4103}}}, // not 800, which has other fields and texts (ADR-0264)
 	"ps_classic_start":          {{chPSClassic, []int{400}}},
 	"ps_classic_provider_start": {{chPSClassic, []int{600}}},
 }
