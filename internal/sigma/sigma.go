@@ -12,7 +12,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 
 	"gopkg.in/yaml.v3"
@@ -91,13 +90,23 @@ type Rule struct {
 
 	cond     node
 	keys     []key
-	fields   []string
+	fields   []string // named as the events of keys name them
 	keywords bool
 }
 
-// Fields are the event fields the rule looks at, named as the events of its targets name them. The hub keeps only
-// these of a matched event. EventID, Channel and Provider_Name are left out: they are not part of Event.Fields.
-func (r *Rule) Fields() []string { return slices.Clone(r.fields) }
+// Fields are the fields of e the rule looks at, under their names in e.Fields; Data stands for every value without a
+// name. The hub keeps only these of a matched event. EventID, Channel and Provider_Name are left out: they are not part
+// of Event.Fields.
+func (r *Rule) Fields(e detection.Event) []string {
+	var out []string
+	for _, n := range r.fields {
+		if _, ok := e.Fields[n]; ok {
+			out = append(out, n)
+		}
+		out = append(out, unnamedOf(n, e.Fields)...)
+	}
+	return out
+}
 
 // Keywords says the rule searches the values of all fields, so Fields cannot name what it looked at.
 func (r *Rule) Keywords() bool { return r.keywords }

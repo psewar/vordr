@@ -347,7 +347,7 @@ func ruleKey(r *sigma.Rule) string {
 // name are kept.
 func matchedFields(r *sigma.Rule, ev detection.Event) []string {
 	if !r.Keywords() {
-		return r.Fields()
+		return r.Fields(ev)
 	}
 	names := slices.Sorted(maps.Keys(ev.Fields))
 	if len(names) > maxKeywordFields {

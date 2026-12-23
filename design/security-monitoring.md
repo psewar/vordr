@@ -76,6 +76,11 @@ correlations, unknown modifiers, a regular expression Go does not take, a log so
 and counted by reason in the hub view (`detection.skipped`). An `events` message out of its bounds is refused whole
 and logged as `events_refused`.
 
+Classic event providers log values without names; in the catalog that is the log `Windows PowerShell`. The agent forwards
+them as `Data1`, `Data2`, ... in their order, and a rule means any of them with `Data`: a condition holds when one of the
+values matches, `not` when none does
+([ADR-0263](../docs/adr/0263-data-in-a-rule-means-every-value-without-a-name.md)). A match shows all of them.
+
 For every match the hub keeps, per host and rule: title, level, the `attack.*` tags, author and path of the rule, the
 count, the first and last time, and of the last matching event only the fields the rule looks at, cut to 512 bytes. Of a
 script that is its start, not the place that matched. The pieces of a long script in one message count once.
