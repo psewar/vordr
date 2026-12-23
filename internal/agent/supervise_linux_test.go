@@ -66,12 +66,27 @@ func TestSupervisorPlacesTheBinary(t *testing.T) {
 			}
 		})
 	}
-	// A hand build in the image (not X.Y.Z) never replaces a release in place.
+	// A hand build in the image (not X.Y.Z) never replaces a release in place; a hand build in place gives way to an
+	// image of another version, a release or another hand build.
 	hand := testSupervisor(t, "0.0.0-pr")
 	_ = os.MkdirAll(filepath.Dir(hand.Exe), 0o755)
 	fakeBinary(t, hand.Exe, "0.69.0", "exit 0")
 	if did, _ := hand.Place(); !strings.HasPrefix(did, "kept 0.69.0") {
-		t.Errorf("hand build: %q", did)
+		t.Errorf("hand build in the image: %q", did)
+	}
+	for _, image := range []string{"0.70.0", "0.0.0-pr2"} {
+		s := testSupervisor(t, image)
+		_ = os.MkdirAll(filepath.Dir(s.Exe), 0o755)
+		fakeBinary(t, s.Exe, "0.0.0-pr", "exit 0")
+		if did, _ := s.Place(); !strings.HasPrefix(did, "placed "+image) {
+			t.Errorf("hand build in place, image %s: %q", image, did)
+		}
+	}
+	same := testSupervisor(t, "0.0.0-pr")
+	_ = os.MkdirAll(filepath.Dir(same.Exe), 0o755)
+	fakeBinary(t, same.Exe, "0.0.0-pr", "exit 0")
+	if did, _ := same.Place(); !strings.HasPrefix(did, "kept 0.0.0-pr") {
+		t.Errorf("the same hand build: %q", did)
 	}
 	dirAt := testSupervisor(t, "0.70.0")
 	_ = os.MkdirAll(dirAt.Exe, 0o755)

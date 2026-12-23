@@ -339,7 +339,11 @@ func checkConfig(path string) int {
 	if b := cfg.GuestBackup; b != nil {
 		fmt.Printf("       guest backups before installs: to %s, at most %d min each (never pruned)\n", b.Storage, b.TimeoutMin)
 	}
-	if t := cfg.Target; t != nil {
+	if t := cfg.Target; t != nil && t.FromFiles() {
+		// The device's own files (ADR-0271): no address, no credentials, no configuration backup.
+		fmt.Printf("       target: %s, the device's files below %s, DSM's check stale after %d h\n", t.Driver, t.Root,
+			t.StaleHours)
+	} else if t != nil {
 		tlsWay := "certificate for " + t.ServerName
 		switch fp := t.TargetFingerprint(); {
 		case t.HostKey != "": // SSH drivers pin the host key instead (ADR-0094)
@@ -640,6 +644,23 @@ func targetSetup(ctx context.Context, cfg policy.Config, logger *log.Logger) (ag
 	return checker, agent.TargetInstaller(d, store, time.Now), agent.TargetFacts(ctx, cfg.Node, d), target.Result{}
 }
 
+// onItsDevice gives an instance on its own device, in a container of its own, what is its there: the device's volumes
+// mounted into it (ADR-0271), the device's images through the allowlist proxy (ADR-0272) and, under vordr-agent
+// supervise, its own update (ADR-0273).
+func onItsDevice(client *agent.Client, cfg policy.Config, path string, logger *log.Logger) {
+	if len(cfg.Storage.Volumes) > 0 {
+		client.Readings = agent.Readings(cfg)
+	}
+	if cfg.Packages.Containers {
+		client.Inventory = agent.Inventory(cfg, cfg.StateDir, version, logger, time.Now)
+	}
+	updater, why := agent.NewSelfUpdate(cfg, path)
+	client.Updater = updater
+	if updater == nil && cfg.AgentUpdate.Enabled {
+		logger.Printf("self-update off: %s", why)
+	}
+}
+
 // runAgent runs in the foreground until interrupted.
 func runAgent(path string) int {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -681,8 +702,9 @@ func runAgentCtx(ctx context.Context, path string, toFile bool, onClient func(*a
 	if cfg.Target != nil {
 		// A proxy instance (design/proxy-agent.md): it speaks for its appliance only. No reboot, containers, packages or
 		// self-update - they would act on the container it runs in (4.3: the container's own agent updates the shared
-		// binary and restarts the instances). It installs only through the appliance's own updater, where the driver
-		// can (ADR-0205); agent.yaml decides whether it may.
+		// binary and restarts the instances); on its own device, in a container of its own, the device's images and
+		// its own update are its (ADR-0272, ADR-0273). It installs only through the appliance's own updater, where
+		// the driver can (ADR-0205); agent.yaml decides whether it may.
 		checker, installer, host, res := targetSetup(ctx, cfg, logger)
 		if !res.OK() {
 			logger.Printf("target %s: %s %s", cfg.Target.Driver, res.Code, res.Detail)
@@ -694,14 +716,8 @@ func runAgentCtx(ctx context.Context, path string, toFile bool, onClient func(*a
 		}
 		where := cfg.Target.Address
 		if cfg.Target.FromFiles() {
-			// On its appliance, in a container: the device's volumes mounted into it are its to report (ADR-0271).
 			where = "its files below " + cfg.Target.Root
-			if len(cfg.Storage.Volumes) > 0 {
-				client.Readings = agent.Readings(cfg)
-			}
-			if cfg.Packages.Containers { // the device's images, through the allowlist proxy (ADR-0272)
-				client.Inventory = agent.Inventory(cfg, cfg.StateDir, version, logger, time.Now)
-			}
+			onItsDevice(client, cfg, path, logger)
 		}
 		logger.Printf("vordr-agent %s, node %s for %s at %s, fingerprint %s, hub %s, verbs %v", version, cfg.Node,
 			cfg.Target.Driver, where, id.Fingerprint(), cfg.Hub.URL, client.Verbs())

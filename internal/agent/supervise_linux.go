@@ -83,9 +83,11 @@ func binaryVersion(path string) string {
 	return v
 }
 
-// Place puts the image's binary at Exe when none is there, when the one there does not say its version, or when the
-// image's is a newer release. A newer one in place, from a self-update, stays: a rebuilt image with an older release
-// does not take the agent back. It returns what it did.
+// Place puts the image's binary at Exe when none is there, when the one there does not say its version, when the
+// image's is a newer release, or when the one there is a hand build (not X.Y.Z) and the image's is another version. A
+// newer release in place, from a self-update, stays: a rebuilt image with an older release does not take the agent
+// back, and a hand build in the image does not replace a release. A hand build in place came from an image - a
+// self-update installs releases only - so another image is the operator's choice. It returns what it did.
 func (s *Supervisor) Place() (string, error) {
 	if err := os.MkdirAll(filepath.Dir(s.Exe), 0o755); err != nil {
 		return "", err
@@ -103,7 +105,7 @@ func (s *Supervisor) Place() (string, error) {
 	switch {
 	case have == "":
 		return "placed " + s.ImageVersion + " (the binary in place does not say its version)", s.copyImage()
-	case protocol.NewerRelease(s.ImageVersion, have):
+	case protocol.NewerRelease(s.ImageVersion, have), !protocol.IsRelease(have) && have != s.ImageVersion:
 		return "placed " + s.ImageVersion + " (in place: " + have + ")", s.copyImage()
 	}
 	return "kept " + have + " (image: " + s.ImageVersion + ")", nil
