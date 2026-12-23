@@ -24,7 +24,9 @@ func ReadingsOptions(cfg policy.Config) readings.Options {
 	}
 	opt.Volumes, opt.Folders = cfg.Storage.Read()
 	// In a container on its appliance the instance's own root is the container's (ADR-0271).
-	opt.OnlyEntries = cfg.Target.FromFiles()
+	if cfg.Target.FromFiles() {
+		opt.OnlyEntries, opt.DeviceRoot = true, cfg.Target.Root
+	}
 	return opt
 }
 

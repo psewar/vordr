@@ -374,7 +374,18 @@ func TestOnlyTheEntriesVolumes(t *testing.T) {
 	if len(got.Volumes) != 1 || got.Volumes[0].ID != "volume1" || got.Volumes[0].State != StateLow {
 		t.Fatalf("only the entries: %+v", got.Volumes)
 	}
-	opt.OnlyEntries = false
+	if got.Volumes[0].Path != "/host/volume1" {
+		t.Errorf("without a device root the path stays: %q", got.Volumes[0].Path)
+	}
+	// Below the device's root a volume is reported by the device's own path (ADR-0271); a path outside stays.
+	opt.DeviceRoot = "/host"
+	opt.Volumes = append(opt.Volumes, VolumeSpec{ID: "data", Path: "/hostdata"})
+	h.sizes["/hostdata"] = [2]int64{100 << 30, 50 << 30}
+	got = read(context.Background(), h, opt, now)
+	if got.Volumes[0].Path != "/volume1" || got.Volumes[0].State != StateLow || got.Volumes[1].Path != "/hostdata" {
+		t.Errorf("device paths: %+v", got.Volumes)
+	}
+	opt.OnlyEntries, opt.DeviceRoot, opt.Volumes = false, "", opt.Volumes[:1]
 	if got := read(context.Background(), h, opt, now); len(got.Volumes) != 2 || got.Volumes[0].ID != VolumeSystem {
 		t.Fatalf("with the host's own: %+v", got.Volumes)
 	}

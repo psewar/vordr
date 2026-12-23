@@ -90,7 +90,8 @@ Chosen: **option 1**, driver `synology-dsm-files`.
   ([ADR-0007](0007-fixed-codes-instead-of-error-texts.md)). The age of each result is reported. An update check older
   than `stale_hours` (default 72) is a problem, `device_check_stale`, since DSM stopped checking.
 * **Volumes.** `storage.volumes` is allowed for this driver, each with the path of a folder on the volume mounted into
-  the container. The defaults (`/`, `/boot`) are left out: in a container they would be the container's own.
+  the container. The defaults (`/`, `/boot`) are left out: in a container they would be the container's own. A
+  volume below `root` is reported by the device's own path, not the container's.
 * **Report only.** `check-config` refuses `install`, `config_backup`, `reboot`, `apps` and `health` checks other than
   `http` for this driver. Nothing in the container can change DSM.
 * **Container.** Unprivileged, `cap_drop: ALL`, `no-new-privileges`, read-only root file system, only its state

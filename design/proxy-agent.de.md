@@ -185,7 +185,8 @@ health:
   `device_check_stale`); die Leitstelle zählt die Updates ohne sie, so bleiben sie neben einem Problem des Geräts
   bekannt. Eine Konfigurationssicherung gibt es nicht: `check-config` lehnt `config_backup` und
   `install` ab, eine Adresse, Zugangsdaten und Zertifikat, und `storage.volumes` ohne `path`; die eigene Wurzel des
-  Containers und `/boot` werden nicht gemeldet.
+  Containers und `/boot` werden nicht gemeldet, und ein Volume unter `root` wird mit dem eigenen Pfad des Geräts
+  gemeldet (`/host/volume1` als `/volume1`).
 
   Die Images der Container auf dem NAS kommen über einen Allowlist-Proxy neben der Instanz
   ([ADR-0272](../docs/adr/0272-container-images-through-an-allowlist-proxy-read-from-the-list-alone.md)): Er hält den

@@ -7,6 +7,7 @@ package readings
 import (
 	"context"
 	"slices"
+	"strings"
 	"time"
 )
 
@@ -116,6 +117,9 @@ type Options struct {
 	// OnlyEntries: read the volumes of Volumes alone, not the host's own. An agent in a container on an appliance
 	// reports the appliance's volumes mounted into it; its own root would be the container's (ADR-0271).
 	OnlyEntries bool
+	// DeviceRoot: where the device's folders are mounted in that container. A volume below it is reported by the
+	// device's own path (/host/volume1 as /volume1): the path in the container says nothing to whoever reads it.
+	DeviceRoot string
 }
 
 // The default threshold of a volume: a tenth of it, but no more than maxDefaultLow - on a large disk a tenth would be
@@ -188,12 +192,26 @@ func read(ctx context.Context, h host, opt Options, now time.Time) LocalReadings
 		volumes = opt.Volumes
 	}
 	for _, v := range volumes {
-		out.Volumes = append(out.Volumes, readVolume(h, v, opt.MinLow[v.ID]))
+		read := readVolume(h, v, opt.MinLow[v.ID])
+		read.Path = devicePath(opt.DeviceRoot, read.Path)
+		out.Volumes = append(out.Volumes, read)
 	}
 	for _, f := range opt.Folders {
 		out.Folders = append(out.Folders, readFolder(ctx, h, f, now))
 	}
 	return out
+}
+
+// devicePath: path as the device names it, for a path below root; any other path as it is.
+func devicePath(root, path string) string {
+	if root == "" {
+		return path
+	}
+	root = strings.TrimSuffix(root, "/") // the device's paths are slash paths, also when read on another system
+	if rest, ok := strings.CutPrefix(path, root+"/"); ok && rest != "" {
+		return "/" + rest
+	}
+	return path
 }
 
 // volumesToRead: the host's own volumes, with the threshold of an entry that names one, then the further entries. An

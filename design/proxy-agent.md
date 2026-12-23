@@ -180,7 +180,8 @@ health:
   most urgent code (`raid_degraded`, then `disk_warning`, then `device_check_stale`); the hub counts the updates without
   it, so they stay known beside a problem of the device. There is no configuration backup:
   `check-config` refuses `config_backup` and `install`, an address, credentials and certificate, and `storage.volumes`
-  without `path`; the container's own root and `/boot` are not reported.
+  without `path`; the container's own root and `/boot` are not reported, and a volume below `root` is reported by the
+  device's own path (`/host/volume1` as `/volume1`).
 
   The images of the containers on the NAS come through an allowlist proxy beside the instance
   ([ADR-0272](../docs/adr/0272-container-images-through-an-allowlist-proxy-read-from-the-list-alone.md)): it holds the
