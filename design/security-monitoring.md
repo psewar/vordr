@@ -38,6 +38,11 @@ connected to a hub that announced `detection`, it sends an `events` message: the
 most 64 fields of at most 4096 bytes), the number dropped, and the state of each channel (`ok`, `missing`, `denied`,
 `failed`). A batch that would exceed 2 MiB is halved until it fits; the rest counts as dropped.
 
+PowerShell splits a long script into several events (4104), at another length each time. The agent puts them together
+and sends with each the SHA-256 of the whole script and the SID it ran as
+([ADR-0260](../docs/adr/0260-a-powershell-script-is-known-by-its-whole-text.md)). A script it did not read completely goes
+without.
+
 The agent service reads Security only with the rights it has as a service; Sysmon is read where it is installed.
 
 ### 2.2 At the hub
@@ -62,13 +67,16 @@ count, the first and last time, and of the last matching event only the fields t
 At most 100 rules per host, newest first; a rule whose last match is older than `keep_days` is gone. The event log gets
 one `detection` line per batch with rule ids, levels and counts.
 
-Of a process start (Security 4688, Sysmon 1) the hub also keeps the program, command line, parent process and user, and
-splits a rule's matches into `calls` ([ADR-0259](../docs/adr/0259-a-match-says-what-ran-and-one-exact-call-can-be-known.md)):
+Of a process start (Security 4688, Sysmon 1) the hub also keeps the program, command line, parent process and user, of a
+PowerShell script the file (`Path`) and the SID (`UserID`). It splits a rule's matches into `calls`
+([ADR-0259](../docs/adr/0259-a-match-says-what-ran-and-one-exact-call-can-be-known.md)):
 
-- with an `id`: one exact process start. A client may mark it as known with a reason (`known_call`, roles operate and
-  admin); the mark covers this rule, host, program, command line, parent process and user, and nothing else. It ends
-  when the call did not happen for `keep_days`.
-- without: the rest, such as other events or starts whose command line may be cut.
+- with an `id`: one exact process start or one exact script. A client may mark it as known with a reason (`known_call`,
+  roles operate and admin). The mark covers this rule and host, and of a start its program, command line, parent process
+  and user, of a script its whole text, file and user; nothing else. It ends when the call did not happen for
+  `keep_days`.
+- without: the rest, such as other events, starts whose command line may be cut, or scripts from an agent before
+  ADR-0260.
 
 At most 100 calls with an `id` per host, 50 of them known; beyond that the oldest open ones count with the rest.
 

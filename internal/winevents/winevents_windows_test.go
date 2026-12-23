@@ -5,6 +5,9 @@ package winevents
 import (
 	"context"
 	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -189,5 +192,48 @@ func TestSubscribeRefusesAQueryOverTheEventLogLimit(t *testing.T) {
 	}
 	if state != detection.ChannelFailed {
 		t.Fatalf("state %s: the event log took 40 terms in one query", state)
+	}
+}
+
+// PowerShell splits the same script at another length with each run; the agent names it the same each time.
+func TestARealScriptHasOneName(t *testing.T) {
+	marker := "vordr-script-" + strconv.FormatInt(time.Now().UnixNano(), 36)
+	var text strings.Builder
+	for i := range 1200 {
+		fmt.Fprintf(&text, "$v%d = '%s < & > \u00e4 %d'\r\n", i, marker, i)
+	}
+	file := filepath.Join(t.TempDir(), "long.ps1")
+	if err := os.WriteFile(file, []byte("\ufeff"+text.String()), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	w := Start(ctx, []detection.Query{{Channel: detection.ScriptBlockChannel, IDs: []int{detection.ScriptBlockID}}}, 0, nil)
+	if got := states(w.Take())[detection.ScriptBlockChannel]; got != detection.ChannelOK {
+		t.Skipf("%s: %s", detection.ScriptBlockChannel, got)
+	}
+	const runs = 3
+	for range runs {
+		if out, err := exec.Command("powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "RemoteSigned",
+			"-File", file).CombinedOutput(); err != nil {
+			t.Skipf("PowerShell: %v: %s", err, out)
+		}
+	}
+	time.Sleep(2 * time.Second) // the log writes with a delay
+	blocks, names := map[string]int{}, map[string]int{}
+	for b := w.Take(); len(b.Events) > 0; b = w.Take() {
+		for _, ev := range b.Events {
+			if strings.Contains(ev.Fields["ScriptBlockText"], marker) {
+				blocks[ev.Fields["ScriptBlockId"]]++
+				names[ev.Script]++
+			}
+		}
+	}
+	if len(blocks) == 0 {
+		t.Skip("this host does not log script blocks")
+	}
+	t.Logf("events per run %v, names %v", blocks, names)
+	if len(blocks) != runs || len(names) != 1 || names[""] > 0 {
+		t.Fatalf("%d runs with the names %v", len(blocks), names)
 	}
 }

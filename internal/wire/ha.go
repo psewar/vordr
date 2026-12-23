@@ -242,9 +242,9 @@ type HoldReleaseResult struct {
 	Code      string `json:"code"`
 }
 
-// KnownCall marks one exact process start that matched a rule on a host as known, or takes the mark back (ADR-0259).
-// Rule and Call are as the host's view names them (DetectionMatchView.Rule, DetectionCallView.ID); Reason is required
-// with Known and empty without.
+// KnownCall marks one exact process start or PowerShell script that matched a rule on a host as known, or takes the mark
+// back (ADR-0259, ADR-0260). Rule and Call are as the host's view names them (DetectionMatchView.Rule,
+// DetectionCallView.ID); Reason is required with Known and empty without.
 type KnownCall struct {
 	T         string `json:"t"`
 	RequestID string `json:"request_id"`

@@ -74,13 +74,13 @@ func TestAdmitStartsANewWindowWhenTheClockGoesBack(t *testing.T) {
 func TestAdmitKeepsTheBuffer(t *testing.T) {
 	w := newWatcher(nil, detection.MaxEventsPerMinute, newClock().now)
 	for i := range maxBuffered - 10 {
-		w.add(event(uint64(i)))
+		w.add(event(uint64(i)), nil)
 	}
 	if got := w.admit(64); got != 10 {
 		t.Fatalf("admitted %d with room for 10", got)
 	}
 	for i := range 11 {
-		w.add(event(uint64(i)))
+		w.add(event(uint64(i)), nil)
 	}
 	b := w.Take()
 	if b.Dropped != 54+1 {
@@ -94,7 +94,7 @@ func TestAdmitKeepsTheBuffer(t *testing.T) {
 func TestTakeDrainsInMessages(t *testing.T) {
 	w := newWatcher([]detection.Query{{Channel: "Security", IDs: []int{4624}}}, 0, newClock().now)
 	for i := range detection.MaxEventsPerMessage + 7 {
-		w.add(event(uint64(i)))
+		w.add(event(uint64(i)), nil)
 	}
 	w.drop(3)
 	first := w.Take()

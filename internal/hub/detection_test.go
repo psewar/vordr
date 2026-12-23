@@ -121,6 +121,13 @@ func TestEventsAreRefusedWhole(t *testing.T) {
 		"dropped too many": {func(b *detection.Batch) { b.Dropped = detection.MaxDropped + 1 }, "dropped", dropValue},
 		"long provider": {func(b *detection.Batch) { b.Events[0].Provider = textOf(detection.MaxProviderLen + 1) },
 			"events[].provider", dropTooLong},
+		"a script": {func(b *detection.Batch) {
+			b.Events[0].Script, b.Events[0].User = textOf(detection.MaxScriptLen), textOf(detection.MaxUserLen)
+		}, "", ""},
+		"long script": {func(b *detection.Batch) { b.Events[0].Script = textOf(detection.MaxScriptLen + 1) },
+			"events[].script", dropTooLong},
+		"long user": {func(b *detection.Batch) { b.Events[0].User = textOf(detection.MaxUserLen + 1) },
+			"events[].user", dropTooLong},
 		"many fields": {func(b *detection.Batch) {
 			for i := range detection.MaxFields {
 				b.Events[0].Fields[fmt.Sprint("F", i)] = "x"
