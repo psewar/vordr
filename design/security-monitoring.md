@@ -59,6 +59,12 @@ Any other value may be up to 96 KiB long, which holds the longest command line o
 
 The agent service reads Security only with the rights it has as a service; Sysmon is read where it is installed.
 
+A channel can appear or vanish while the agent runs, because a program is installed, updated or removed. The agent
+subscribes again every minute to a channel that is `missing` or `failed` and reads what is logged from then on; it needs no
+restart ([ADR-0266](../docs/adr/0266-the-agent-subscribes-again-to-a-channel-it-cannot-read.md)). Events between the loss
+of a channel and the next attempt are not read. A channel that is `denied` is tried again only at the agent's next start,
+which is also when its service gets new rights.
+
 Rules of the category `ps_module` look at the calls of cmdlets (4103). Windows logs them where the policy *Turn on Module
 Logging* is on, otherwise only a few, such as `Add-Type`. It writes each call to the classic log as well (800), so a call
 takes two events of the budget
@@ -69,8 +75,8 @@ like that of Windows PowerShell, and the rules of the categories `ps_script` and
 ([ADR-0265](../docs/adr/0265-the-rules-for-powershell-see-powershell-7.md)). For the rules to see something there:
 
 - **Register the log.** The MSI package of PowerShell 7 does that unless told otherwise. With a ZIP or MSIX package, run
-  `$PSHOME\RegisterManifest.ps1` as administrator. Without it the log is `missing` although PowerShell 7 runs. The agent looks
-  for the log at its start: restart it afterwards.
+  `$PSHOME\RegisterManifest.ps1` as administrator. Without it the log is `missing` although PowerShell 7 runs. The agent
+  reads the log within a minute after it is registered.
 - **Turn the policies on.** PowerShell 7 has its own, *Turn on PowerShell Script Block Logging* and *Turn on Module Logging*
   under *PowerShell Core*. Those of Windows PowerShell count for it only where its own say so (*Use Windows PowerShell
   Policy setting*). `$PSHOME\InstallPSCorePolicyDefinitions.ps1` installs the templates. Without the policies PowerShell 7

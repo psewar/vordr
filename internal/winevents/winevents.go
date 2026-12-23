@@ -30,6 +30,7 @@ const (
 type Watcher struct {
 	mu          sync.Mutex
 	perMinute   int
+	retry       time.Duration // retryEvery; tests take less
 	now         func() time.Time
 	windowStart time.Time
 	windowCount int
@@ -45,7 +46,7 @@ func newWatcher(queries []detection.Query, perMinute int, now func() time.Time) 
 	if now == nil {
 		now = time.Now
 	}
-	w := &Watcher{perMinute: clampPerMinute(perMinute), now: now, done: make(chan struct{})}
+	w := &Watcher{perMinute: clampPerMinute(perMinute), retry: retryEvery, now: now, done: make(chan struct{})}
 	for _, q := range queries {
 		w.channels = append(w.channels, detection.Channel{Name: q.Channel, State: detection.ChannelOK})
 	}

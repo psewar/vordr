@@ -42,11 +42,12 @@ type ChannelState string
 
 const (
 	ChannelOK ChannelState = "ok"
-	// ChannelMissing: the channel does not exist on the host, e.g. Sysmon or PowerShell 7 is not installed.
+	// ChannelMissing: the channel does not exist on the host, e.g. Sysmon or PowerShell 7 is not installed. The agent
+	// looks for it every minute (ADR-0266).
 	ChannelMissing ChannelState = "missing"
-	// ChannelDenied: the channel exists, but the agent may not read it.
+	// ChannelDenied: the channel exists, but the agent may not read it; it tries again with its next start.
 	ChannelDenied ChannelState = "denied"
-	// ChannelFailed: subscribing failed for another reason; the agent tries again with its next start.
+	// ChannelFailed: subscribing or reading failed for another reason; the agent tries again every minute.
 	ChannelFailed ChannelState = "failed"
 )
 
