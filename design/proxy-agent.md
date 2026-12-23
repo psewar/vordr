@@ -79,7 +79,7 @@ devices and would thus be the central server with remote execution that Vördr r
 node: <name>                       # device name, as it should appear in HA
 hub: {url: ..., public_key: ...}
 target:
-  driver: synology-dsm             # built: synology-dsm, pfsense; more per device class
+  driver: synology-dsm             # built: synology-dsm, pfsense, synology-dsm-files; more per device class
   address: https://<address>:5001  # the driver connects there; the HTTP host is this address
   # TLS exactly one of the two, never "do not verify":
   server_name: <name>              # certificate for this name (also as SNI), system roots or ca_file
@@ -147,6 +147,39 @@ health:
   ([ADR-0198](../docs/adr/0198-the-firewall-root-job-names-only-real-package-updates-with-their-versions.md)); those
   of an earlier root job without `updates_format` give the packages without a version. `self_update: off`. Backup:
   `config.xml` (XML header, root `<pfsense>`, at least 1 KB).
+- **NAS on itself (synology-dsm-files,
+  [ADR-0271](../docs/adr/0271-an-agent-in-a-container-on-a-nas-reads-the-device-from-its-own-files.md)):** the
+  instance runs in an unprivileged container on the NAS and reads what DSM's own jobs write, from folders mounted
+  read-only below `root`. No account, no address, nothing over the network to the device:
+
+  ```yaml
+  target:
+    driver: synology-dsm-files
+    root: /host                    # where the device's folders are mounted, read-only
+    stale_hours: 72                # default; 24 to 720
+  storage:
+    volumes:                       # optional: a folder on each volume, mounted into the container
+      - {id: volume1, path: /host/volume1}
+  ```
+
+  | Read below `root` | Gives |
+  |---|---|
+  | `etc.defaults/VERSION` | the installed DSM, as `<version>-<build> Update <n>` |
+  | `var/update/check_result/update` | an offer "DSM" when DSM's own check found one; `security` from its type |
+  | `run/synopkg/pkglist/installed.enu` | one offer `package <name>` per upgrade the package center offers, every source, from the installed version; how many packages update themselves |
+  | `var/cache/synopkg/notification/autoupgrade.syno` | the daily check of the vendor's packages: an offer the list above does not have yet, left out once the list shows its version installed |
+  | `usr/syno/etc/update.conf` | fact `dsm_autoupdate_type`; `self_update` stays unknown, the file does not say plainly whether DSM installs |
+  | `run/synostorage/disks/<disk>/` | `disk_warning` when a state of the storage manager is not `normal`; the temperature as a fact |
+  | `/proc/mdstat` (the kernel's) | `raid_degraded` when a data array misses a member; the system partitions, spread over every slot, do not count |
+
+  The driver compares no versions; an offer is what DSM offers. A file in an unknown form ends the check with
+  `device_format_unknown` and the file's name. DSM's check older than `stale_hours`, or one that did not reach the
+  update server, is `device_check_stale`. The package center's list is written when it fetches its sources: older than
+  `stale_hours`, or missing after a start, the fact `sources_unchecked: true` says that updates from other sources are
+  not known. Disks, arrays and the age of DSM's check form the report's source `device-health`, `check_failed` with the
+  most urgent code (`raid_degraded`, then `disk_warning`, then `device_check_stale`). There is no configuration backup:
+  `check-config` refuses `config_backup` and `install`, an address, credentials and certificate, and `storage.volumes`
+  without `path`; the container's own root and `/boot` are not reported.
 - **Facts** come from the driver: product and firmware as `os`, the driver as `os_id`, model, update channel, whether
   the device updates itself, time and checksum of the last configuration backup. The hello names `os` and
   `os_version` as the device answered at the instance's start; each check the device answers names them again among

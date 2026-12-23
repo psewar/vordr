@@ -107,3 +107,70 @@ func TestTargetRules(t *testing.T) {
 		t.Fatalf("http health check of the appliance: %v", issues)
 	}
 }
+
+// An instance that reads its appliance from the device's own files (ADR-0271): a root folder instead of address,
+// credentials and certificate, report only, and only the device's volumes.
+func TestFileTargetRules(t *testing.T) {
+	root := t.TempDir()
+	base := "node: nas\ntarget:\n  driver: synology-dsm-files\n  root: " + root + "\n"
+	cfg, issues := Parse([]byte(base))
+	if len(issues) > 0 {
+		t.Fatalf("valid instance: %v", issues)
+	}
+	if cfg.ConfigBackup != nil || cfg.Target.StaleHours != 72 || cfg.Packages.InventoryOn() || !cfg.Target.FromFiles() {
+		t.Fatalf("defaults: backup %+v, stale_hours %d, inventory %v", cfg.ConfigBackup, cfg.Target.StaleHours,
+			cfg.Packages.InventoryOn())
+	}
+	volumes := base + "storage:\n  volumes:\n  - {id: volume1, path: " + root + ", low_mb: 20480}\n"
+	if _, issues := Parse([]byte(volumes)); len(issues) > 0 {
+		t.Fatalf("a volume of the device: %v", issues)
+	}
+	if _, issues := Parse([]byte(base + "  stale_hours: 24\nhealth: [{http: \"https://192.0.2.10:5001/\"}]\n")); len(issues) > 0 {
+		t.Fatalf("stale_hours and an http health check: %v", issues)
+	}
+
+	dir := t.TempDir()
+	cred := filepath.Join(dir, "nas.cred")
+	if err := os.WriteFile(cred, []byte("USER=x\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(dir, "file")
+	if err := os.WriteFile(file, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	network := "node: delta\ntarget:\n  driver: synology-dsm\n  address: https://192.0.2.10:5001\n" +
+		"  server_name: delta.example\n  credentials: " + cred + "\n"
+	for name, tc := range map[string]struct{ yaml, field string }{
+		"no root":             {strings.Replace(base, "  root: "+root+"\n", "", 1), "target.root"},
+		"relative root":       {strings.Replace(base, root, "host", 1), "target.root"},
+		"missing root":        {strings.Replace(base, root, filepath.Join(dir, "none"), 1), "target.root"},
+		"root is a file":      {strings.Replace(base, root, file, 1), "target.root"},
+		"address":             {base + "  address: https://192.0.2.10:5001\n", "target"},
+		"credentials":         {base + "  credentials: " + cred + "\n", "target"},
+		"fingerprint":         {base + "  fingerprint: \"" + strings.Repeat("ab", 32) + "\"\n", "target"},
+		"stale_hours low":     {base + "  stale_hours: 12\n", "target.stale_hours"},
+		"stale_hours high":    {base + "  stale_hours: 1000\n", "target.stale_hours"},
+		"config_backup":       {base + "config_backup: {keep: 3}\n", "config_backup"},
+		"install":             {base + "install: {allowed_scopes: [all], default_scope: all}\n", "install"},
+		"reboot":              {base + "reboot: {allowed: true, window: {days: [mon], start: \"01:00\", end: \"02:00\"}}\n", "reboot.allowed"},
+		"self-update":         {base + "agent_update: {enabled: true, public_key: \"" + key(t) + "\"}\n", "agent_update"},
+		"apps":                {base + "apps: [{id: x, name: X, source: apt-package, package: jq}]\n", "apps"},
+		"packages":            {base + "packages: {inventory: true}\n", "packages.inventory"},
+		"systemd health":      {base + "health: [{systemd: nginx.service}]\n", "health[0]"},
+		"docker health":       {base + "health: [{docker: web}]\n", "health[0]"},
+		"volume without path": {base + "storage:\n  volumes:\n  - {id: system, low_mb: 8192}\n", "storage.volumes[0].path"},
+		"folders":             {base + "storage:\n  folders:\n  - {id: logs, path: " + root + ", max_mb: 10}\n", "storage.folders"},
+		"root on network":     {network + "  root: " + root + "\n", "target"},
+		"stale on network":    {network + "  stale_hours: 48\n", "target"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, issues := Parse([]byte(tc.yaml))
+			for _, i := range issues {
+				if i.Field == tc.field {
+					return
+				}
+			}
+			t.Fatalf("want an issue on %s, got %v", tc.field, issues)
+		})
+	}
+}

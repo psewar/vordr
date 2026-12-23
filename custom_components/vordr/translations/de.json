@@ -302,6 +302,10 @@
               "failed_target_tls": "Zertifikat des Geräts passt nicht",
               "failed_target_hostkey": "SSH-Schlüssel des Geräts passt nicht",
               "failed_config_backup": "Konfigurationssicherung gescheitert",
+              "device_format_unknown": "Gerätedatei in unbekannter Form",
+              "device_check_stale": "Die eigene Update-Prüfung des Geräts läuft nicht",
+              "raid_degraded": "RAID-Verbund beeinträchtigt",
+              "disk_warning": "Warnung zu einer Festplatte",
               "failed_backup": "Backup vor der Installation gescheitert",
               "failed_tool": "Untersuchungswerkzeug fehlgeschlagen",
               "timeout": "Zeitüberschreitung",
@@ -348,6 +352,10 @@
               "failed_target_tls": "Zertifikat des Geräts prüfen; ist es gewollt neu, den festgenagelten Fingerabdruck anpassen – sonst könnte jemand dazwischen sitzen",
               "failed_target_hostkey": "SSH-Host-Schlüssel des Geräts prüfen (ssh-keyscan); ist er gewollt neu, target.host_key anpassen – sonst könnte jemand dazwischen sitzen",
               "failed_config_backup": "Log der Stellvertreter-Instanz ansehen; ohne frische Sicherung beginnt kein Firmware-Update",
+              "device_format_unknown": "Im Log der Instanz nachsehen, welche Datei es ist; ein Firmware-Update des Geräts kann ihre Form geändert haben, die ein neueres Vördr-Release liest",
+              "device_check_stale": "Im Gerät prüfen, ob seine Update-Prüfung läuft und den Update-Server erreicht (Netzwerk, DNS, Uhrzeit)",
+              "raid_degraded": "Im Speicher-Manager des Geräts nachsehen: Sicherung prüfen, die ausgefallene Festplatte ersetzen und den Verbund neu aufbauen lassen",
+              "disk_warning": "Den Zustand der Festplatte im Speicher-Manager des Geräts ansehen und ihren Ersatz planen",
               "failed_backup": "Detail des Laufs und Backup-Log des Hypervisors ansehen; installiert wurde nichts",
               "failed_tool": "tool.log im Ordner des Laufs auf dem Host ansehen",
               "timeout": "Host prüfen",
@@ -395,6 +403,10 @@
               "failed_target_tls": "Zertifikat des Geräts passt nicht",
               "failed_target_hostkey": "SSH-Schlüssel des Geräts passt nicht",
               "failed_config_backup": "Konfigurationssicherung gescheitert",
+              "device_format_unknown": "Gerätedatei in unbekannter Form",
+              "device_check_stale": "Die eigene Update-Prüfung des Geräts läuft nicht",
+              "raid_degraded": "RAID-Verbund beeinträchtigt",
+              "disk_warning": "Warnung zu einer Festplatte",
               "failed_backup": "Backup vor der Installation gescheitert",
               "failed_tool": "Untersuchungswerkzeug fehlgeschlagen",
               "timeout": "Zeitüberschreitung",
@@ -482,6 +494,10 @@
           "failed_target_tls": "Zertifikat des Geräts passt nicht",
           "failed_target_hostkey": "SSH-Schlüssel des Geräts passt nicht",
           "failed_config_backup": "Konfigurationssicherung gescheitert",
+          "device_format_unknown": "Gerätedatei in unbekannter Form",
+          "device_check_stale": "Die eigene Update-Prüfung des Geräts läuft nicht",
+          "raid_degraded": "RAID-Verbund beeinträchtigt",
+          "disk_warning": "Warnung zu einer Festplatte",
           "failed_backup": "Backup vor der Installation gescheitert",
           "failed_tool": "Untersuchungswerkzeug fehlgeschlagen",
           "timeout": "Zeitüberschreitung",
@@ -1097,6 +1113,22 @@
     "problem_failed_config_backup": {
       "title": "Vördr: Update-Problem auf {node}",
       "description": "Konfigurationssicherung gescheitert.\n\nNächster Schritt: Log der Stellvertreter-Instanz ansehen; ohne frische Sicherung beginnt kein Firmware-Update."
+    },
+    "problem_device_format_unknown": {
+      "title": "Vördr: Update-Problem auf {node}",
+      "description": "Gerätedatei in unbekannter Form.\n\nNächster Schritt: Im Log der Instanz nachsehen, welche Datei es ist; ein Firmware-Update des Geräts kann ihre Form geändert haben, die ein neueres Vördr-Release liest."
+    },
+    "problem_device_check_stale": {
+      "title": "Vördr: Update-Problem auf {node}",
+      "description": "Die eigene Update-Prüfung des Geräts läuft nicht.\n\nNächster Schritt: Im Gerät prüfen, ob seine Update-Prüfung läuft und den Update-Server erreicht (Netzwerk, DNS, Uhrzeit)."
+    },
+    "problem_raid_degraded": {
+      "title": "Vördr: Update-Problem auf {node}",
+      "description": "RAID-Verbund beeinträchtigt.\n\nNächster Schritt: Im Speicher-Manager des Geräts nachsehen: Sicherung prüfen, die ausgefallene Festplatte ersetzen und den Verbund neu aufbauen lassen."
+    },
+    "problem_disk_warning": {
+      "title": "Vördr: Update-Problem auf {node}",
+      "description": "Warnung zu einer Festplatte.\n\nNächster Schritt: Den Zustand der Festplatte im Speicher-Manager des Geräts ansehen und ihren Ersatz planen."
     },
     "problem_failed_backup": {
       "title": "Vördr: Update-Problem auf {node}",

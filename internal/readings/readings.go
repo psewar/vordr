@@ -113,6 +113,9 @@ type Options struct {
 	Volumes []VolumeSpec
 	Folders []FolderSpec
 	MinLow  map[string]int64
+	// OnlyEntries: read the volumes of Volumes alone, not the host's own. An agent in a container on an appliance
+	// reports the appliance's volumes mounted into it; its own root would be the container's (ADR-0271).
+	OnlyEntries bool
 }
 
 // The default threshold of a volume: a tenth of it, but no more than maxDefaultLow - on a large disk a tenth would be
@@ -180,7 +183,11 @@ func Local(ctx context.Context, opt Options, now time.Time) LocalReadings {
 
 func read(ctx context.Context, h host, opt Options, now time.Time) LocalReadings {
 	out := LocalReadings{CheckedAt: now.UTC(), Volumes: []Volume{}, Folders: make([]LocalFolder, 0, len(opt.Folders))}
-	for _, v := range volumesToRead(h, opt.Volumes) {
+	volumes := volumesToRead(h, opt.Volumes)
+	if opt.OnlyEntries {
+		volumes = opt.Volumes
+	}
+	for _, v := range volumes {
 		out.Volumes = append(out.Volumes, readVolume(h, v, opt.MinLow[v.ID]))
 	}
 	for _, f := range opt.Folders {

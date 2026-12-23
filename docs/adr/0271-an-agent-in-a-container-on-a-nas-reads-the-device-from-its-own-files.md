@@ -78,8 +78,12 @@ Chosen: **option 1**, driver `synology-dsm-files`.
     takes only a version that differs from the installed one, so a package updated since that check is not listed.
   * The list of installed packages is only as fresh as the package center's last fetch; it carries the time of it.
     Its age is reported. When it is older than `stale_hours`, or missing after a start of the NAS, the instance reports
-    the state `sources_unchecked`, shown in Home Assistant: the vendor's updates still come daily, those of other
-    sources only after the package center has fetched its lists again.
+    the fact `sources_unchecked: true` with its report: the vendor's updates still come daily, those of other sources
+    only after the package center has fetched its lists again.
+* **Health.** Disks, arrays and the age of DSM's update check form a source of their own in the report,
+  `device-health`, like the configuration backup of other instances: `check_failed` with the most urgent code
+  (`raid_degraded`, then `disk_warning`, then `device_check_stale`), all findings in its detail. A failed check of the
+  firmware sends none.
 * **Strict formats.** Each file is read by its known keys. A missing file, a missing key or an unknown shape gives the
   fixed code `device_format_unknown` with the file's name, never a guess
   ([ADR-0007](0007-fixed-codes-instead-of-error-texts.md)). The age of each result is reported. An update check older

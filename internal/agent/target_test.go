@@ -290,3 +290,35 @@ func TestTargetCheckNamesTheSystem(t *testing.T) {
 		t.Fatalf("a check without an answer names a system: %v", fw.Facts)
 	}
 }
+
+// A driver that reads the device's own files (ADR-0271) exports no configuration: no backup report, and the state
+// of the device itself as a source of its own, a finding as check_failed with its code.
+func TestTargetCheckerDeviceHealth(t *testing.T) {
+	d := &stubDriver{status: target.Status{Product: "Synology DSM", Installed: "7.9.9-99999",
+		Health: &target.Health{Facts: map[string]string{"raid_arrays": "1"}}}}
+	clock := func() time.Time { return time.Unix(1700000000, 0).UTC() }
+	c := quickChecker(d, target.Store{}, 0, clock, nil)
+	r := c.Check(context.Background())
+	if len(r.Sources) != 2 || r.Sources[1].Source != source.DeviceHealth || d.exports != 0 {
+		t.Fatalf("report: %+v, exports %d", r, d.exports)
+	}
+	if h := r.Sources[1]; h.State != protocol.SourceUpToDate || h.Code != "" || h.Facts["raid_arrays"] != "1" {
+		t.Fatalf("healthy device: %+v", h)
+	}
+	d.status.Health = &target.Health{Code: protocol.CodeRaidDegraded, Detail: "array md2: 2 of 3 members",
+		Facts: map[string]string{}}
+	r = c.Check(context.Background())
+	if h := r.Sources[1]; h.State != protocol.SourceCheckFailed || h.Code != protocol.CodeRaidDegraded ||
+		h.Detail == "" || !h.Code.Problem() {
+		t.Fatalf("degraded array: %+v", h)
+	}
+	if miss := hub.ReportNotTaken(r); miss != nil {
+		t.Errorf("the hub does not take %v of %+v", miss, r)
+	}
+	// A check that failed says nothing about the device's health.
+	d.check = target.Result{Code: protocol.CodeDeviceFormatUnknown, Detail: "etc.defaults/VERSION: missing"}
+	r = c.Check(context.Background())
+	if len(r.Sources) != 1 || r.Sources[0].Code != protocol.CodeDeviceFormatUnknown {
+		t.Fatalf("failed check: %+v", r)
+	}
+}

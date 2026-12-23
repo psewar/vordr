@@ -622,9 +622,13 @@ func targetSetup(ctx context.Context, cfg policy.Config, logger *log.Logger) (ag
 	if !res.OK() {
 		return nil, nil, facts.Host{}, res
 	}
-	store := target.Store{Dir: filepath.Join(cfg.StateDir, "config-backups"), Keep: cfg.ConfigBackup.Keep}
-	checker := agent.TargetChecker(d, store, time.Duration(cfg.ConfigBackup.MaxAgeH)*time.Hour, time.Now,
-		logger.Printf)
+	// A driver that reads the device's files exports nothing (ADR-0271): no store, and maxAge 0 reports no backup.
+	store, maxAge := target.Store{}, time.Duration(0)
+	if b := cfg.ConfigBackup; b != nil {
+		store = target.Store{Dir: filepath.Join(cfg.StateDir, "config-backups"), Keep: b.Keep}
+		maxAge = time.Duration(b.MaxAgeH) * time.Hour
+	}
+	checker := agent.TargetChecker(d, store, maxAge, time.Now, logger.Printf)
 	return checker, agent.TargetInstaller(d, store, time.Now), agent.TargetFacts(ctx, cfg.Node, d), target.Result{}
 }
 
@@ -680,8 +684,16 @@ func runAgentCtx(ctx context.Context, path string, toFile bool, onClient func(*a
 		if installer != nil {
 			client.Installer = installer
 		}
+		where := cfg.Target.Address
+		if cfg.Target.FromFiles() {
+			// On its appliance, in a container: the device's volumes mounted into it are its to report (ADR-0271).
+			where = "its files below " + cfg.Target.Root
+			if len(cfg.Storage.Volumes) > 0 {
+				client.Readings = agent.Readings(cfg)
+			}
+		}
 		logger.Printf("vordr-agent %s, node %s for %s at %s, fingerprint %s, hub %s, verbs %v", version, cfg.Node,
-			cfg.Target.Driver, cfg.Target.Address, id.Fingerprint(), cfg.Hub.URL, client.Verbs())
+			cfg.Target.Driver, where, id.Fingerprint(), cfg.Hub.URL, client.Verbs())
 		if onClient != nil {
 			onClient(client)
 		}

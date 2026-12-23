@@ -363,3 +363,19 @@ func TestThisHost(t *testing.T) {
 		t.Fatal("the reading changed the folder")
 	}
 }
+
+// An agent in a container on an appliance reports only the appliance's volumes mounted into it, not the container's
+// own root (ADR-0271).
+func TestOnlyTheEntriesVolumes(t *testing.T) {
+	h := &fakeHost{volumes: []VolumeSpec{{ID: VolumeSystem, Path: "/"}},
+		sizes: map[string][2]int64{"/": {10 << 30, 5 << 30}, "/host/volume1": {100 << 30, 4 << 30}}}
+	opt := Options{Volumes: []VolumeSpec{{ID: "volume1", Path: "/host/volume1", LowMB: 8192}}, OnlyEntries: true}
+	got := read(context.Background(), h, opt, now)
+	if len(got.Volumes) != 1 || got.Volumes[0].ID != "volume1" || got.Volumes[0].State != StateLow {
+		t.Fatalf("only the entries: %+v", got.Volumes)
+	}
+	opt.OnlyEntries = false
+	if got := read(context.Background(), h, opt, now); len(got.Volumes) != 2 || got.Volumes[0].ID != VolumeSystem {
+		t.Fatalf("with the host's own: %+v", got.Volumes)
+	}
+}

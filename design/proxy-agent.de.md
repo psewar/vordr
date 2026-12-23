@@ -82,7 +82,7 @@ Geräten und wäre damit der zentrale Server mit Fernausführung, den Vördr ers
 node: <name>                       # Gerätename, wie er in HA erscheinen soll
 hub: {url: ..., public_key: ...}
 target:
-  driver: synology-dsm             # gebaut: synology-dsm, pfsense; weitere je Geräteklasse
+  driver: synology-dsm             # gebaut: synology-dsm, pfsense, synology-dsm-files; weitere je Geräteklasse
   address: https://<adresse>:5001  # dorthin verbindet der Treiber; HTTP-Host ist diese Adresse
   # TLS genau eines von beiden, nie "nicht prüfen":
   server_name: <name>              # Zertifikat für diesen Namen (auch als SNI), Wurzeln des Systems oder ca_file
@@ -151,6 +151,40 @@ health:
   ([ADR-0198](../docs/adr/0198-the-firewall-root-job-names-only-real-package-updates-with-their-versions.md)); die eines
   früheren Wurzel-Jobs ohne `updates_format` ergeben die Pakete ohne Version. `self_update: off`. Sicherung:
   `config.xml` (XML-Kopf, Wurzel `<pfsense>`, mindestens 1 KB).
+- **NAS auf sich selbst (synology-dsm-files,
+  [ADR-0271](../docs/adr/0271-an-agent-in-a-container-on-a-nas-reads-the-device-from-its-own-files.md)):** Die Instanz
+  läuft in einem unprivilegierten Container auf dem NAS und liest, was DSMs eigene Jobs schreiben, aus Ordnern, die
+  schreibgeschützt unter `root` eingehängt sind. Kein Konto, keine Adresse, nichts übers Netz zum Gerät:
+
+  ```yaml
+  target:
+    driver: synology-dsm-files
+    root: /host                    # wo die Ordner des Geräts eingehängt sind, schreibgeschützt
+    stale_hours: 72                # Vorgabe; 24 bis 720
+  storage:
+    volumes:                       # optional: ein Ordner auf jedem Volume, in den Container eingehängt
+      - {id: volume1, path: /host/volume1}
+  ```
+
+  | Gelesen unter `root` | Ergibt |
+  |---|---|
+  | `etc.defaults/VERSION` | das installierte DSM, als `<Version>-<Build> Update <n>` |
+  | `var/update/check_result/update` | ein Angebot "DSM", wenn DSMs eigene Prüfung eines fand; `security` aus seinem Typ |
+  | `run/synopkg/pkglist/installed.enu` | ein Angebot `package <Name>` je Upgrade, das das Paketzentrum anbietet, aus jeder Quelle, ab der installierten Version; wie viele Pakete sich selbst aktualisieren |
+  | `var/cache/synopkg/notification/autoupgrade.syno` | die tägliche Prüfung der Pakete des Herstellers: ein Angebot, das die Liste darüber noch nicht hat, weggelassen, sobald die Liste seine Version als installiert zeigt |
+  | `usr/syno/etc/update.conf` | Fakt `dsm_autoupdate_type`; `self_update` bleibt unbekannt, die Datei sagt nicht klar, ob DSM installiert |
+  | `run/synostorage/disks/<Disk>/` | `disk_warning`, wenn ein Zustand des Speicher-Managers nicht `normal` ist; die Temperatur als Fakt |
+  | `/proc/mdstat` (das des Kernels) | `raid_degraded`, wenn einem Datenverbund ein Mitglied fehlt; die Systempartitionen über alle Schächte zählen nicht |
+
+  Der Treiber vergleicht keine Versionen; ein Angebot ist, was DSM anbietet. Eine Datei in unbekannter Form beendet die
+  Prüfung mit `device_format_unknown` und dem Namen der Datei. DSMs Prüfung älter als `stale_hours`, oder eine, die den
+  Update-Server nicht erreichte, ist `device_check_stale`. Die Liste des Paketzentrums entsteht, wenn es seine Quellen
+  abruft: älter als `stale_hours` oder nach einem Start fehlend, sagt der Fakt `sources_unchecked: true`, dass Updates
+  aus anderen Quellen nicht bekannt sind. Disks, Verbünde und das Alter von DSMs Prüfung bilden die Quelle
+  `device-health` des Berichts, `check_failed` mit dem dringendsten Code (`raid_degraded`, dann `disk_warning`, dann
+  `device_check_stale`). Eine Konfigurationssicherung gibt es nicht: `check-config` lehnt `config_backup` und
+  `install` ab, eine Adresse, Zugangsdaten und Zertifikat, und `storage.volumes` ohne `path`; die eigene Wurzel des
+  Containers und `/boot` werden nicht gemeldet.
 - **Fakten** kommen vom Treiber: Produkt und Firmware als `os`, der Treiber als `os_id`, Modell, Update-Kanal, ob das
   Gerät sich selbst aktualisiert, Zeit und Prüfsumme der letzten Konfigurationssicherung. Das Hello nennt `os` und
   `os_version` so, wie das Gerät beim Start der Instanz antwortete; jede Prüfung, auf die das Gerät antwortet, nennt sie
