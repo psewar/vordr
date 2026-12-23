@@ -296,6 +296,38 @@ func TestPiecesOfAScriptCountOnce(t *testing.T) {
 	}
 }
 
+// The logs of Windows PowerShell and of PowerShell 7 number their events apart: the same number in both is not the same
+// run. The same script is one call in both, so a mark covers it in both (ADR-0265).
+func TestAScriptInBothPowerShellsIsOneCall(t *testing.T) {
+	f, _ := detectionFixture(t)
+	d := f.srv.Detection
+	if err := os.WriteFile(filepath.Join(d.cfg.Rules, "hidden.yml"), []byte(hiddenRule), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.Reload(); err != nil {
+		t.Fatal(err)
+	}
+	const system, file = "S-1-5-18", `C:\p.ps1`
+	windows := scriptEvent(f.now, strings.Repeat("a", detection.MaxScriptLen), system, file)
+	seven := windows
+	seven.Channel = detection.PowerShell7Channel
+	if m := take(t, d, windows, seven, seven); len(m) != 1 || m[0].Count != 2 {
+		t.Fatalf("matches %+v", m)
+	}
+	calls := callsOf(t, d)
+	if len(calls) != 1 || calls[0].ID == "" || calls[0].Count != 2 {
+		t.Fatalf("calls %+v", calls)
+	}
+	if code := d.MarkCall("web", hiddenID, calls[0].ID, known(f.now)); code != AdminOK {
+		t.Fatal(code)
+	}
+	other := seven
+	other.Script, other.Record = strings.Repeat("b", detection.MaxScriptLen), lastRecord.Add(1)
+	if m := take(t, d, seven, other); len(m) != 1 || m[0].Count != 2 || m[0].Known != 1 {
+		t.Fatalf("after the mark %+v", m)
+	}
+}
+
 func TestAScriptThatIsNotExactHasNoID(t *testing.T) {
 	const system, file = "S-1-5-18", `C:\p.ps1`
 	script := strings.Repeat("a", detection.MaxScriptLen)

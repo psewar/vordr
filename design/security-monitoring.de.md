@@ -68,6 +68,21 @@ Regeln der Kategorie `ps_module` sehen die Aufrufe von Cmdlets an (4103). Window
 das klassische Protokoll (800); ein Aufruf braucht also zwei Ereignisse des Budgets
 ([ADR-0264](../docs/adr/0264-rules-for-module-logging-read-the-event-that-has-their-fields.md)).
 
+PowerShell 7 (`pwsh.exe`) schreibt ihre Skripte und Aufrufe in ein eigenes Protokoll, `PowerShellCore/Operational`. Der
+Agent liest es wie das von Windows PowerShell, und die Regeln der Kategorien `ps_script` und `ps_module` sehen beide an
+([ADR-0265](../docs/adr/0265-the-rules-for-powershell-see-powershell-7.md)). Damit die Regeln dort etwas sehen:
+
+- **Das Protokoll registrieren.** Das MSI-Paket von PowerShell 7 tut das, wenn man es nicht abwählt. Bei einem ZIP- oder
+  MSIX-Paket `$PSHOME\RegisterManifest.ps1` als Administrator ausführen. Sonst ist das Protokoll `missing`, obwohl
+  PowerShell 7 läuft. Der Agent sucht das Protokoll bei seinem Start: ihn danach neu starten.
+- **Die Richtlinien einschalten.** PowerShell 7 hat eigene, *Turn on PowerShell Script Block Logging* und *Turn on Module
+  Logging* unter *PowerShell Core*. Die von Windows PowerShell gelten für sie nur, wo die eigenen das sagen (*Use Windows
+  PowerShell Policy setting*). `$PSHOME\InstallPSCorePolicyDefinitions.ps1` installiert die Vorlagen. Ohne die Richtlinien
+  protokolliert PowerShell 7 nur Skripte, die sie für verdächtig hält, und wenige Aufrufe.
+
+In das klassische Protokoll schreibt PowerShell 7 nichts. An eine Leitstelle, die `powershell_7` nicht angekündigt hat,
+sendet der Agent nichts aus deren Protokoll.
+
 ### 2.2 An der Leitstelle
 
 `hub.yaml`:
@@ -115,7 +130,8 @@ Höchstens 100 Aufrufe mit `id` pro Host, davon 50 bekannte; darüber zählen di
 
 Die Host-Ansicht trägt `detection`: `last_events`, `channels`, `dropped_at` und `dropped` (letzte 24 Stunden) und
 `matches`, je mit ihren `calls`. Die Ansicht der Leitstelle trägt `detection` mit der Zahl der Regeln, wann sie
-geladen wurden, und `skipped`. Die Erkennung wird gezeigt, ist aber kein Problem der Updates eines Hosts: Die Leitstelle kann einen
+geladen wurden, und `skipped`. Ein Kanal, der `missing` ist, ist kein Fehler, wo sein Programm nicht installiert ist, etwa
+Sysmon oder PowerShell 7; `denied` und `failed` sind es immer. Die Erkennung wird gezeigt, ist aber kein Problem der Updates eines Hosts: Die Leitstelle kann einen
 Angriff nicht von gewöhnlicher Administration unterscheiden. Ein Client entscheidet, welche Stufen er meldet;
 ein Aufruf, der nicht bekannt ist, braucht einen Menschen.
 

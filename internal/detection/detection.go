@@ -23,22 +23,26 @@ type Event struct {
 	User   string `json:"user,omitempty"`
 }
 
-// ScriptBlockChannel and ScriptBlockID: where PowerShell logs the scripts it runs; ScriptText is the field with the text.
+// ScriptBlockChannel and PowerShell7Channel are the logs of Windows PowerShell and of PowerShell 7, which write the same
+// events (ADR-0265). ScriptBlockID is the event with a script they ran, ScriptText its field with the text.
 const (
 	ScriptBlockChannel = "Microsoft-Windows-PowerShell/Operational"
+	PowerShell7Channel = "PowerShellCore/Operational"
 	ScriptBlockID      = 4104
 	ScriptText         = "ScriptBlockText"
 )
 
-// IsScriptBlock says whether e is a script that PowerShell logged.
-func (e Event) IsScriptBlock() bool { return e.Channel == ScriptBlockChannel && e.ID == ScriptBlockID }
+// IsScriptBlock says whether e is a script that one of the two logged.
+func (e Event) IsScriptBlock() bool {
+	return e.ID == ScriptBlockID && (e.Channel == ScriptBlockChannel || e.Channel == PowerShell7Channel)
+}
 
 // ChannelState says whether the agent can read a channel of the catalog.
 type ChannelState string
 
 const (
 	ChannelOK ChannelState = "ok"
-	// ChannelMissing: the channel does not exist on the host, e.g. Sysmon is not installed.
+	// ChannelMissing: the channel does not exist on the host, e.g. Sysmon or PowerShell 7 is not installed.
 	ChannelMissing ChannelState = "missing"
 	// ChannelDenied: the channel exists, but the agent may not read it.
 	ChannelDenied ChannelState = "denied"
@@ -69,6 +73,7 @@ var Catalog = []Query{
 	}},
 	{Channel: "System", IDs: []int{104, 7034, 7040, 7045}},
 	{Channel: ScriptBlockChannel, IDs: []int{4103, ScriptBlockID}}, // 4103: a call of a cmdlet (ADR-0264)
+	{Channel: PowerShell7Channel, IDs: []int{4103, ScriptBlockID}},
 	{Channel: "Windows PowerShell", IDs: []int{400, 403, 600, 800}},
 	{Channel: "Microsoft-Windows-Sysmon/Operational", IDs: []int{
 		1, 2, 6, 8, 9, 10, 11, 12, 13, 14, 15, 17, 18, 19, 20, 21, 23, 24, 25, 26, 27, 28, 29,
