@@ -40,13 +40,18 @@ type Watcher struct {
 	dropped     int
 	channels    []detection.Channel
 	done        chan struct{}
+
+	verify    verifier // nil where nothing can check a signature, or once a check did not come back
+	unchecked []unchecked
+	verdicts  map[string]verdict // by the name of the script
 }
 
 func newWatcher(queries []detection.Query, perMinute int, now func() time.Time) *Watcher {
 	if now == nil {
 		now = time.Now
 	}
-	w := &Watcher{perMinute: clampPerMinute(perMinute), retry: retryEvery, now: now, done: make(chan struct{})}
+	w := &Watcher{perMinute: clampPerMinute(perMinute), retry: retryEvery, now: now, done: make(chan struct{}),
+		verdicts: map[string]verdict{}}
 	for _, q := range queries {
 		w.channels = append(w.channels, detection.Channel{Name: q.Channel, State: detection.ChannelOK})
 	}
@@ -137,16 +142,19 @@ func (w *Watcher) setState(channel string, state detection.ChannelState) {
 
 // Take returns what arrived since the last Take: the events that fit into one message, the count dropped over the budget
 // or beyond the buffer, and the state of every channel. Events beyond the message, and a script block that is just being
-// logged, stay for the next Take. l is what the hub takes of a value: a longer script comes in pieces, any other value cut.
+// logged, stay for the next Take. It first has the signatures of new scripts checked, which can take a while. l is what the
+// hub takes of a value: a longer script comes in pieces, any other value cut.
 func (w *Watcher) Take(l detection.Limits) detection.Batch {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	w.releaseLate()
+	w.checkSigners()
 	b := detection.Batch{Dropped: w.dropped, Channels: slices.Clone(w.channels)}
 	w.dropped = 0
 	for size := 0; len(w.events) > 0 && len(b.Events) < detection.MaxEventsPerMessage; {
 		piece, rest := nextPiece(w.events[0], l.Script)
 		piece = cutFields(piece, l.Field)
+		piece.Signer = w.verdicts[piece.Script].signer
 		n := jsonLen(piece)
 		if n > maxBatch { // more long values than Windows puts into one event
 			piece = cutFields(piece, detection.MaxFieldLen)

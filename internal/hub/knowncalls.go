@@ -3,8 +3,12 @@ package hub
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
 	"maps"
+	"os"
 	"slices"
 	"time"
 	"unicode/utf8"
@@ -16,14 +20,33 @@ import (
 )
 
 // Telling a rule's matches apart by what ran (ADR-0259, ADR-0260): exact process starts and exact PowerShell scripts that
-// a person can mark as known, and the rest. A mark lives in the call it marks and goes with it: a known call that did not
-// happen for keep_days is reported again when it returns.
+// a person can mark as known, and the rest. A mark holds on every host, for the rules the call had matched when it was set
+// (ADR-0267). A script that carries the signature of its publisher needs no mark (ADR-0268).
+
+// callMark is a call that a person marked as known. It ends when no host ran the call for keep_days: then the call is
+// reported again when it returns.
+type callMark struct {
+	Call  string                  `json:"call"`
+	Rules []string                `json:"rules"` // a rule that matches the call later is not among them, and open
+	Known wire.DetectionKnownView `json:"known"`
+	Seen  time.Time               `json:"seen"` // when a host last ran it, to seenStep
+}
+
+const (
+	// maxCallMarks bounds the marks of the hub over all hosts.
+	maxCallMarks = 500
+	// seenStep keeps a call that runs all the time from writing the marks to disk with every batch.
+	seenStep = time.Hour
+)
+
+// signedBy says of a call why it is known without a mark; clients that know Signer have a text of their own.
+var signedBy = map[string]string{detection.SignerMicrosoft: "signed by Microsoft"}
 
 const (
 	// AdminUnknownCall: the host's view has no such call (any more). Also a code of known_call besides ok,
 	// client_not_approved, role_forbids, bad_request, already_in_state and store_failed.
 	AdminUnknownCall AdminCode = "unknown_call"
-	// AdminTooManyKnown: the host has wire.MaxDetectionKnown known calls.
+	// AdminTooManyKnown: the hub has maxCallMarks known calls.
 	AdminTooManyKnown AdminCode = "too_many_known"
 )
 
@@ -60,21 +83,25 @@ func keptOf(r *sigma.Rule, ev detection.Event) map[string]string {
 	return keptFields(fields, append(names, "Path", "UserID"))
 }
 
-// callID names an exact process start or an exact script. It is empty where the event does not say all of it, or where a
-// value may be cut: two commands that differ only behind the cut must not pass for one. An older agent cuts at
-// detection.MaxFieldLen; of a longer value nothing says whether what logged it, such as Sysmon, wrote all of it (ADR-0262).
+// callID names an exact process start or an exact script, the same on every host; names drawn anew for each run are left
+// out of it (steady.go). It is empty where the event does not say all of it, or where a value may be cut: two commands that
+// differ only behind the cut must not pass for one. An older agent cuts at detection.MaxFieldLen; of a longer value nothing
+// says whether what logged it, such as Sysmon, wrote all of it (ADR-0262).
 func callID(ev detection.Event) string {
 	var parts []string
 	if isNamedScript(ev) {
 		// A script run without a file has no path.
-		parts = []string{"script", ev.Script, ev.User, ev.Fields["Path"]}
+		if mayBeCut(ev.Fields["Path"]) {
+			return ""
+		}
+		parts = []string{"script", ev.Script, ev.User, steadyPath(ev.Fields["Path"])}
 	} else {
 		identity, _ := processFields(ev)
 		for _, n := range identity {
-			if ev.Fields[n] == "" {
+			if ev.Fields[n] == "" || mayBeCut(ev.Fields[n]) {
 				return ""
 			}
-			parts = append(parts, ev.Fields[n])
+			parts = append(parts, steadyField(ev, n))
 		}
 	}
 	if len(parts) == 0 {
@@ -82,17 +109,20 @@ func callID(ev detection.Event) string {
 	}
 	sum := sha256.New()
 	for _, v := range parts {
-		if len(v) > detection.MaxFieldLen-utf8.UTFMax {
-			return ""
-		}
 		fmt.Fprintf(sum, "%d:%s", len(v), v)
 	}
 	return hex.EncodeToString(sum.Sum(nil)[:16])
 }
 
+func mayBeCut(v string) bool { return len(v) > detection.MaxFieldLen-utf8.UTFMax }
+
 func callOf(r *sigma.Rule, ev detection.Event) wire.DetectionCallView {
-	return wire.DetectionCallView{ID: callID(ev), Count: 1, First: ev.Time, Last: ev.Time,
-		Fields: keptOf(r, ev)}
+	c := wire.DetectionCallView{ID: callID(ev), Count: 1, First: ev.Time, Last: ev.Time, Fields: keptOf(r, ev)}
+	// Only with an id: a call without one is counted with others that nobody signed.
+	if c.ID != "" && isNamedScript(ev) && signedBy[ev.Signer] != "" {
+		c.Signer = ev.Signer
+	}
+	return c
 }
 
 // addCall counts c in calls: with the call it is the same as, or as a new one.
@@ -103,6 +133,9 @@ func addCall(calls []wire.DetectionCallView, c wire.DetectionCallView) []wire.De
 	}
 	o := &calls[i]
 	o.Count += c.Count
+	if c.Signer != "" { // the id holds the whole text: what was signed once is signed
+		o.Signer = c.Signer
+	}
 	if c.First.Before(o.First) {
 		o.First = c.First
 	}
@@ -119,32 +152,57 @@ func splitOldMatch(m *wire.DetectionMatchView) {
 	}
 }
 
-// pruneCalls drops the calls older than keep and sorts the rest, newest last first. Beyond wire.MaxDetectionCalls on
-// the host the oldest open calls lose their id: they count with the rest of their rule, so no match goes unseen.
-func pruneCalls(matches []wire.DetectionMatchView, now time.Time, keep time.Duration) {
+// knownAs says why a call of a rule is known, nil for an open one. The caller holds d.mu.
+func (d *Detection) knownAs(rule string, c wire.DetectionCallView) *wire.DetectionKnownView {
+	if c.ID == "" {
+		return nil
+	}
+	if m := d.marks[c.ID]; m != nil && slices.Contains(m.Rules, rule) && d.now().Sub(m.Seen) <= d.keep() {
+		known := m.Known
+		return &known
+	}
+	if why := signedBy[c.Signer]; why != "" {
+		return &wire.DetectionKnownView{By: "hub", At: c.First, Reason: why}
+	}
+	return nil
+}
+
+// pruneCalls drops the calls older than keep_days and sorts the rest, newest last first. Of the known calls it keeps the
+// newest wire.MaxDetectionKnown on the host; their marks stay. Beyond wire.MaxDetectionCalls the oldest open calls lose
+// their id: they count with the rest of their rule, so no open match goes unseen.
+func (d *Detection) pruneCalls(matches []wire.DetectionMatchView, now time.Time) {
 	type ref struct {
 		match int
 		call  wire.DetectionCallView
 	}
-	var open []ref
-	named := 0
+	var open, known []ref
 	for i := range matches {
 		m := &matches[i]
-		m.Calls = slices.DeleteFunc(slices.Clone(m.Calls), func(c wire.DetectionCallView) bool { return now.Sub(c.Last) > keep })
+		m.Calls = slices.DeleteFunc(slices.Clone(m.Calls), func(c wire.DetectionCallView) bool { return now.Sub(c.Last) > d.keep() })
 		for _, c := range m.Calls {
-			if c.ID == "" {
-				continue
-			}
-			named++
-			if c.Known == nil {
+			switch {
+			case c.ID == "":
+			case d.knownAs(m.Rule, c) != nil:
+				known = append(known, ref{i, c})
+			default:
 				open = append(open, ref{i, c})
 			}
 		}
 	}
-	slices.SortStableFunc(open, func(a, b ref) int { return a.call.Last.Compare(b.call.Last) })
-	for _, r := range open[:min(len(open), max(0, named-wire.MaxDetectionCalls))] {
+	oldest := func(a, b ref) int { return a.call.Last.Compare(b.call.Last) }
+	remove := func(r ref) *wire.DetectionMatchView {
 		m := &matches[r.match]
 		m.Calls = slices.DeleteFunc(m.Calls, func(c wire.DetectionCallView) bool { return c.ID == r.call.ID })
+		return m
+	}
+	slices.SortStableFunc(known, oldest)
+	surplus := max(0, len(known)-wire.MaxDetectionKnown)
+	for _, r := range known[:surplus] {
+		remove(r)
+	}
+	slices.SortStableFunc(open, oldest)
+	for _, r := range open[:max(0, len(open)+len(known)-surplus-wire.MaxDetectionCalls)] {
+		m := remove(r)
 		r.call.ID = ""
 		m.Calls = addCall(m.Calls, r.call)
 	}
@@ -153,44 +211,127 @@ func pruneCalls(matches []wire.DetectionMatchView, now time.Time, keep time.Dura
 	}
 }
 
-// MarkCall marks a call of node's view as known, or with known nil takes the mark back.
-func (d *Detection) MarkCall(node, rule, call string, known *wire.DetectionKnownView) AdminCode {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	h := d.hosts[node]
-	if h == nil || call == "" {
-		return AdminUnknownCall
+func (d *Detection) keep() time.Duration { return time.Duration(d.cfg.KeepDays) * 24 * time.Hour }
+
+// loadMarks reads the marks, and takes over those an earlier hub kept with the calls of each host. Without marks every call
+// is open, so a damaged file does not keep the hub from starting.
+func (d *Detection) loadMarks() error {
+	var list []callMark
+	raw, err := os.ReadFile(d.marksFile)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+	case err != nil:
+		return err
+	case json.Unmarshal(raw, &list) != nil:
+		d.log.Printf("detection: %s unreadable: no call is known until someone marks it again", d.marksFile)
+		list = nil
 	}
-	marked := 0
-	var m *wire.DetectionMatchView
-	at := -1
-	for i := range h.View.Matches {
-		for j, c := range h.View.Matches[i].Calls {
-			if c.Known != nil {
-				marked++
-			}
-			if h.View.Matches[i].Rule == rule && c.ID == call {
-				m, at = &h.View.Matches[i], j
+	for _, m := range list {
+		d.marks[m.Call] = &m
+	}
+	found := false
+	for _, h := range d.hosts {
+		for i := range h.View.Matches {
+			m := &h.View.Matches[i]
+			for j := range m.Calls {
+				c := &m.Calls[j]
+				if c.Known != nil && c.ID != "" {
+					d.setMark(c.ID, []string{m.Rule}, *c.Known, c.Last)
+					found = true
+				}
+				c.Known = nil
 			}
 		}
 	}
-	switch {
-	case m == nil:
-		return AdminUnknownCall
-	case (m.Calls[at].Known != nil) == (known != nil):
-		return AdminAlready
-	case known != nil && marked >= wire.MaxDetectionKnown:
-		return AdminTooManyKnown
+	if !found {
+		return nil
 	}
-	before := m.Calls
-	m.Calls = slices.Clone(before) // views handed out hold the old slice
-	m.Calls[at].Known = known
-	if err := saveList(d.file(node), h); err != nil {
-		m.Calls = before
+	return d.saveMarks()
+}
+
+// setMark adds rules to the mark of a call, or sets a new one.
+func (d *Detection) setMark(call string, rules []string, known wire.DetectionKnownView, seen time.Time) {
+	m := callMark{Call: call, Known: known, Seen: seen}
+	if old := d.marks[call]; old != nil {
+		m.Rules = old.Rules
+		if old.Known.At.After(known.At) {
+			m.Known = old.Known
+		}
+		if old.Seen.After(seen) {
+			m.Seen = old.Seen
+		}
+	}
+	m.Rules = slices.Concat(m.Rules, rules)
+	slices.Sort(m.Rules)
+	m.Rules = slices.Compact(m.Rules)
+	d.marks[call] = &m // a new one: MarkCall puts the old one back when it cannot save
+}
+
+func (d *Detection) saveMarks() error {
+	list := make([]*callMark, 0, len(d.marks))
+	for _, call := range slices.Sorted(maps.Keys(d.marks)) {
+		list = append(list, d.marks[call])
+	}
+	return saveList(d.marksFile, list)
+}
+
+// dropOldMarks ends the marks of calls that no host ran for keep_days, and says whether there were any.
+func (d *Detection) dropOldMarks(now time.Time) bool {
+	before := len(d.marks)
+	maps.DeleteFunc(d.marks, func(_ string, m *callMark) bool { return now.Sub(m.Seen) > d.keep() })
+	return len(d.marks) != before
+}
+
+// MarkCall marks a call as known, or with known nil takes the mark back. node and rule say where the person saw it; the
+// mark holds on every host and for every rule the call has matched so far, which it returns.
+func (d *Detection) MarkCall(node, rule, call string, known *wire.DetectionKnownView) (AdminCode, []string) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	h := d.hosts[node]
+	if h == nil || call == "" || !hasCall(h, rule, call) {
+		return AdminUnknownCall, nil
+	}
+	now := d.now()
+	d.dropOldMarks(now)
+	old := d.marks[call]
+	marked := old != nil && slices.Contains(old.Rules, rule)
+	if marked == (known != nil) {
+		return AdminAlready, nil
+	}
+	var rules []string
+	if known == nil {
+		rules = old.Rules
+		delete(d.marks, call)
+	} else {
+		if old == nil && len(d.marks) >= maxCallMarks {
+			return AdminTooManyKnown, nil
+		}
+		for _, h := range d.hosts {
+			for _, m := range h.View.Matches {
+				if hasCall(h, m.Rule, call) {
+					rules = append(rules, m.Rule)
+				}
+			}
+		}
+		d.setMark(call, rules, *known, now)
+		rules = d.marks[call].Rules
+	}
+	if err := d.saveMarks(); err != nil {
+		if old == nil {
+			delete(d.marks, call)
+		} else {
+			d.marks[call] = old
+		}
 		d.log.Printf("detection: %v", err)
-		return AdminStoreFailed
+		return AdminStoreFailed, nil
 	}
-	return AdminOK
+	return AdminOK, rules
+}
+
+func hasCall(h *hostDetection, rule, call string) bool {
+	return slices.ContainsFunc(h.View.Matches, func(m wire.DetectionMatchView) bool {
+		return m.Rule == rule && slices.ContainsFunc(m.Calls, func(c wire.DetectionCallView) bool { return c.ID == call })
+	})
 }
 
 // haKnownCall answers known_call. As for hold_release, the client's approval comes first, then its role and the form.
@@ -219,10 +360,11 @@ func (s *Server) haKnownCall(sess *haSession, k wire.KnownCall) wire.KnownCallRe
 		fields["reason"] = k.Reason
 		known = &wire.DetectionKnownView{By: ByHA(sess.name), At: s.Now(), Reason: k.Reason}
 	}
-	if code := s.Detection.MarkCall(k.Node, k.Rule, k.Call, known); code != AdminOK {
+	code, rules := s.Detection.MarkCall(k.Node, k.Rule, k.Call, known)
+	if code != AdminOK {
 		return refused(code)
 	}
-	fields["code"] = AdminOK
+	fields["code"], fields["rules"] = AdminOK, rules
 	s.Events.Log(k.Node, "known_call", fields)
 	s.changed(k.Node)
 	res.Code = string(AdminOK)

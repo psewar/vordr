@@ -21,7 +21,12 @@ type Event struct {
 	// SHA-256 of the whole script, over all the events PowerShell splits it into; User is the SID it ran as.
 	Script string `json:"script,omitempty"`
 	User   string `json:"user,omitempty"`
+	// Signer is a Signer... code when the text of that script carries the valid signature of the publisher (ADR-0268).
+	Signer string `json:"signer,omitempty"`
 }
+
+// SignerMicrosoft: signed by Microsoft itself, up to one of its own root certificates.
+const SignerMicrosoft = "microsoft"
 
 // ScriptBlockChannel and PowerShell7Channel are the logs of Windows PowerShell and of PowerShell 7, which write the same
 // events (ADR-0265). ScriptBlockID is the event with a script they ran, ScriptText its field with the text.

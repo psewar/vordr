@@ -49,6 +49,10 @@ zusammen und schickt ein Ereignis mit dem ganzen Text, damit die Regeln alles da
 - Dazu kommen der SHA-256 des ganzen Skripts und die SID, unter der es lief
   ([ADR-0260](../docs/adr/0260-a-powershell-script-is-known-by-its-whole-text.md)). Ein Skript, das der Agent nicht
   vollständig gelesen hat, bleibt ohne diese Angaben; die Teile, die er nacheinander gelesen hat, bleiben beisammen.
+- Hat Microsoft das Skript in seinem eigenen Text signiert, sagt es `signer`
+  ([ADR-0268](../docs/adr/0268-a-powershell-script-microsoft-signed-is-known-by-its-signature.md)). Windows prüft den
+  protokollierten Text; der Agent öffnet dafür keine Verbindung. Ein Modul, das über einen Katalog signiert ist, wie die
+  meisten, die Windows mitbringt, hat keinen `signer`.
 - Warten 8 MiB Skripttext, zählen weitere Skripte als verworfen. Andere Ereignisse kommen weiterhin.
 - An eine Leitstelle, die `script_text` nicht angekündigt hat, geht der Text in überlappenden Stücken zu höchstens 4096
   Bytes.
@@ -125,13 +129,25 @@ Benutzer, von einem PowerShell-Skript die Datei (`Path`) und die SID (`UserID`).
 `calls` auf ([ADR-0259](../docs/adr/0259-a-match-says-what-ran-and-one-exact-call-can-be-known.md)):
 
 - mit einer `id`: ein genauer Prozessstart oder ein genaues Skript. Ein Client darf ihn mit einer Begründung als bekannt
-  markieren (`known_call`, Rollen operate und admin). Die Markierung gilt für diese Regel und diesen Host, bei einem
-  Start für Programm, Befehlszeile, Elternprozess und Benutzer, bei einem Skript für den ganzen Text, die Datei und den
-  Benutzer, sonst für nichts. Sie endet, wenn der Aufruf `keep_days` lang nicht vorkam.
+  markieren (`known_call`, Rollen operate und admin). Die Markierung gilt bei einem Start für Programm, Befehlszeile,
+  Elternprozess und Benutzer, bei einem Skript für den ganzen Text, die Datei und den Benutzer, sonst für nichts.
 - ohne `id`: der Rest, etwa andere Ereignisse, Starts mit einem Wert von mehr als 4092 Bytes, der gekürzt sein kann
   (ADR-0262), oder Skripte von einem Agenten vor ADR-0260.
 
-Höchstens 100 Aufrufe mit `id` pro Host, davon 50 bekannte; darüber zählen die ältesten offenen zum Rest.
+Eine Markierung gilt auf jedem Host, und zwar für die Regeln, die der Aufruf ausgelöst hatte, als sie gesetzt wurde
+([ADR-0267](../docs/adr/0267-a-known-call-is-known-on-every-host-and-for-every-rule-it-had-matched.md)):
+
+- Eine Regel, die erst später auf den Aufruf passt, zeigt ihn wieder als offen.
+- Wer die Markierung zurücknimmt, beendet sie auf jedem Host. Sie endet auch, wenn kein Host den Aufruf `keep_days` lang
+  ausgeführt hat.
+- Zufällige Dateinamen in Ordnern `Temp`, GUIDs im Pfad eines Skripts und der Name des Computerkontos gehören nicht zur
+  `id`, damit dasselbe ein einziger Aufruf ist. Die Ansichten zeigen sie wie protokolliert.
+- Die Markierungen stehen in `<state_dir>/detection-known.json`, höchstens 500.
+
+Ein Skript mit `signer` ist ohne Markierung bekannt, bei jeder Regel: `known` hat dann `by` `hub`.
+
+Höchstens 100 Aufrufe mit `id` pro Host, davon 50 bekannte. Darüber werden die ältesten bekannten nur noch gezählt, und die
+ältesten offenen zählen zum Rest.
 
 ### 2.3 Ansichten
 
@@ -199,7 +215,7 @@ lehnt eine Art ab, die der Host nicht genannt hat.
 
 | Funktion | Wann | Obergrenze |
 |---|---|---|
-| Live-Erkennung | immer, solange eingeschaltet | Budget pro Minute, 1000 gepufferte Ereignisse mit 8 MiB Skripttext und 4 MiB anderer langer Werte, eine Nachricht von 2 MiB alle 30 s |
+| Live-Erkennung | immer, solange eingeschaltet | Budget pro Minute, 1000 gepufferte Ereignisse mit 8 MiB Skripttext, signierte Skripte doppelt, bis sie geprüft sind, und 4 MiB anderer langer Werte, eine Nachricht von 2 MiB und 50 Signaturen alle 30 s |
 | Webshell-Scan | per Knopf | CPU-Deckel, `max_minutes`, nach dem ersten Lauf nur neue und geänderte Dateien |
 | Durchsicht der Ereignisprotokolle | per Knopf | CPU-Deckel, `max_minutes`, nur die verlangten Stunden |
 | Spuren | per Knopf | CPU-Deckel, `max_minutes`, `min_free_mb` vor dem Start |

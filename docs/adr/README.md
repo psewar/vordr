@@ -300,4 +300,6 @@ Generated from the files by `python3 docs/adr/check_index.py --write`. `build.sh
 | [0264](0264-rules-for-module-logging-read-the-event-that-has-their-fields.md) | Rules for module logging read the event that has their fields | accepted | 2026-12-23 |
 | [0265](0265-the-rules-for-powershell-see-powershell-7.md) | The rules for PowerShell see PowerShell 7 | accepted | 2026-12-23 |
 | [0266](0266-the-agent-subscribes-again-to-a-channel-it-cannot-read.md) | The agent subscribes again to a channel it cannot read | accepted | 2026-12-23 |
+| [0267](0267-a-known-call-is-known-on-every-host-and-for-every-rule-it-had-matched.md) | A known call is known on every host and for every rule it had matched | accepted | 2026-12-23 |
+| [0268](0268-a-powershell-script-microsoft-signed-is-known-by-its-signature.md) | A PowerShell script Microsoft signed is known by its signature | accepted | 2026-12-23 |
 <!-- adr-index:end -->

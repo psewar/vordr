@@ -3,6 +3,7 @@ package hub
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"maps"
@@ -74,7 +75,8 @@ func (d *DetectionConfig) check() []string {
 }
 
 // Detection evaluates the Sigma rules on the events the hosts send and keeps, per host, one entry per matching rule in
-// <state_dir>/detection. The events themselves are not kept.
+// <state_dir>/detection, and the calls marked as known in <state_dir>/detection-known.json. The events themselves are not
+// kept.
 type Detection struct {
 	cfg DetectionConfig
 	dir string
@@ -86,8 +88,10 @@ type Detection struct {
 	loadedAt time.Time
 	skipped  sigma.Skipped
 
-	mu    sync.Mutex
-	hosts map[string]*hostDetection
+	mu        sync.Mutex
+	hosts     map[string]*hostDetection
+	marks     map[string]*callMark // by call
+	marksFile string
 }
 
 // hostDetection is what the hub keeps of one host; Drops counts dropped events per hour for the last 24 hours.
@@ -105,7 +109,7 @@ type dropHour struct {
 type DetectionMatch struct {
 	Rule, Level string
 	Count       int
-	// Known: how many of Count a person marked as known (ADR-0259).
+	// Known: how many of Count are known, by a person's mark (ADR-0259) or a signature (ADR-0268).
 	Known int
 }
 
@@ -113,7 +117,8 @@ type DetectionMatch struct {
 // hub: check-config says so beforehand.
 func NewDetection(stateDir string, cfg DetectionConfig, now func() time.Time, logger *log.Logger) (*Detection, error) {
 	d := &Detection{cfg: cfg, dir: filepath.Join(stateDir, "detection"), now: now, log: logger,
-		hosts: map[string]*hostDetection{}}
+		hosts: map[string]*hostDetection{}, marks: map[string]*callMark{},
+		marksFile: filepath.Join(stateDir, "detection-known.json")} // beside the folder: in it, a host could have that name
 	if err := d.Reload(); err != nil {
 		return nil, err
 	}
@@ -142,6 +147,9 @@ func NewDetection(stateDir string, cfg DetectionConfig, now func() time.Time, lo
 			splitOldMatch(&h.View.Matches[i])
 		}
 		d.hosts[node] = &h
+	}
+	if err := d.loadMarks(); err != nil {
+		return nil, err
 	}
 	return d, nil
 }
@@ -243,7 +251,8 @@ func (d *Detection) Take(node string, b detection.Batch) ([]DetectionMatch, erro
 		}
 	}
 	h.Drops = slices.DeleteFunc(h.Drops, func(x dropHour) bool { return now.Sub(x.Hour) > 24*time.Hour })
-	d.prune(h, now) // first: a known call that returns after keep_days must not find its old mark
+	marksChanged := d.dropOldMarks(now) // first: a known call that returns after keep_days must not find its old mark
+	d.prune(h, now)
 	var out []DetectionMatch
 	for _, k := range order {
 		x := hits[k]
@@ -268,28 +277,34 @@ func (d *Detection) Take(node string, b detection.Batch) ([]DetectionMatch, erro
 		known := 0
 		for _, c := range x.calls {
 			m.Calls = addCall(m.Calls, c)
-			if i := slices.IndexFunc(m.Calls, func(o wire.DetectionCallView) bool { return o.ID == c.ID }); m.Calls[i].Known != nil {
+			if d.knownAs(k, c) != nil {
 				known += c.Count
+			}
+			if mark := d.marks[c.ID]; mark != nil && now.Sub(mark.Seen) >= seenStep {
+				mark.Seen, marksChanged = now, true
 			}
 		}
 		h.View.Matches = append(h.View.Matches, m)
 		out = append(out, DetectionMatch{Rule: k, Level: m.Level, Count: x.n, Known: known})
 	}
 	d.prune(h, now)
-	return out, saveList(d.file(node), h)
+	err := saveList(d.file(node), h)
+	if marksChanged {
+		err = errors.Join(err, d.saveMarks())
+	}
+	return out, err
 }
 
 // prune drops the matches older than keep_days and keeps the newest MaxDetectionMatches, newest first.
 func (d *Detection) prune(h *hostDetection, now time.Time) {
-	keep := time.Duration(d.cfg.KeepDays) * 24 * time.Hour
 	h.View.Matches = slices.DeleteFunc(h.View.Matches, func(m wire.DetectionMatchView) bool {
-		return now.Sub(m.Last) > keep
+		return now.Sub(m.Last) > d.keep()
 	})
 	slices.SortStableFunc(h.View.Matches, func(a, b wire.DetectionMatchView) int { return b.Last.Compare(a.Last) })
 	if len(h.View.Matches) > wire.MaxDetectionMatches {
 		h.View.Matches = h.View.Matches[:wire.MaxDetectionMatches]
 	}
-	pruneCalls(h.View.Matches, now, keep)
+	d.pruneCalls(h.View.Matches, now)
 }
 
 // View is a host's detection as Home Assistant and other clients see it; nil before its first events.
@@ -303,8 +318,15 @@ func (d *Detection) View(node string) *wire.DetectionView {
 	}
 	v := h.View
 	v.Matches = slices.DeleteFunc(slices.Clone(v.Matches), func(m wire.DetectionMatchView) bool {
-		return now.Sub(m.Last) > time.Duration(d.cfg.KeepDays)*24*time.Hour
+		return now.Sub(m.Last) > d.keep()
 	})
+	for i := range v.Matches {
+		m := &v.Matches[i]
+		m.Calls = slices.Clone(m.Calls)
+		for j := range m.Calls {
+			m.Calls[j].Known = d.knownAs(m.Rule, m.Calls[j])
+		}
+	}
 	v.Dropped = 0
 	for _, x := range h.Drops {
 		if now.Sub(x.Hour) <= 24*time.Hour {
@@ -424,6 +446,7 @@ func boundEvents(b *detection.Batch) *outOfBounds {
 			})) ||
 			o.refuse("events[].script", textBound(e.Script, detection.MaxScriptLen)) ||
 			o.refuse("events[].user", textBound(e.User, detection.MaxUserLen)) ||
+			o.refuse("events[].signer", optional(e.Signer, keyBound)) ||
 			o.refuse("events[].fields", entriesBound(len(e.Fields), detection.MaxFields)) {
 			return o
 		}

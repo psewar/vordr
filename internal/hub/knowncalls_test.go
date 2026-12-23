@@ -6,6 +6,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -43,6 +44,26 @@ func callsOf(t *testing.T, d *Detection) []wire.DetectionCallView {
 	return v.Matches[0].Calls
 }
 
+// onHost is take for another host.
+func onHost(t *testing.T, d *Detection, node string, events ...detection.Event) []DetectionMatch {
+	t.Helper()
+	out, err := d.Take(node, detection.Batch{Events: events})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+func addRule(t *testing.T, d *Detection, name, rule string) {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(d.cfg.Rules, name), []byte(rule), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.Reload(); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func known(at time.Time) *wire.DetectionKnownView {
 	return &wire.DetectionKnownView{By: "ha:operator", At: at, Reason: "monitoring"}
 }
@@ -59,10 +80,10 @@ func TestAKnownCallCoversOnlyItself(t *testing.T) {
 		t.Fatalf("calls %+v", calls)
 	}
 	id := calls[0].ID
-	if code := d.MarkCall("web", whoamiID, id, known(f.now)); code != AdminOK {
+	if code, _ := d.MarkCall("web", whoamiID, id, known(f.now)); code != AdminOK {
 		t.Fatal(code)
 	}
-	if code := d.MarkCall("web", whoamiID, id, known(f.now)); code != AdminAlready {
+	if code, _ := d.MarkCall("web", whoamiID, id, known(f.now)); code != AdminAlready {
 		t.Fatal(code)
 	}
 
@@ -94,7 +115,7 @@ func TestAKnownCallCoversOnlyItself(t *testing.T) {
 	if m := take(t, again, startEvent(f.now, "whoami /all", agent)); m[0].Known != 1 {
 		t.Fatal("the mark is gone after a restart")
 	}
-	if code := d.MarkCall("web", whoamiID, id, nil); code != AdminOK {
+	if code, _ := d.MarkCall("web", whoamiID, id, nil); code != AdminOK {
 		t.Fatal(code)
 	}
 	if m := take(t, d, startEvent(f.now, "whoami /all", agent)); m[0].Known != 0 {
@@ -148,7 +169,7 @@ func TestLongCommandLinesAreNotOneCall(t *testing.T) {
 	start := "whoami " + strings.Repeat("x", detection.MaxFieldLen-utf8.UTFMax-len("whoami "))
 	take(t, d, startEvent(f.now, start, `C:\p.exe`))
 	id := callsOf(t, d)[0].ID
-	if code := d.MarkCall("web", whoamiID, id, known(f.now)); code != AdminOK {
+	if code, _ := d.MarkCall("web", whoamiID, id, known(f.now)); code != AdminOK {
 		t.Fatal(code)
 	}
 	long := start + strings.Repeat("x", 28000)
@@ -163,7 +184,7 @@ func TestLongCommandLinesAreNotOneCall(t *testing.T) {
 			t.Errorf("call %q, known %v, %d times", c.ID, c.Known, c.Count)
 		}
 	}
-	if code := d.MarkCall("web", whoamiID, "", known(f.now)); code != AdminUnknownCall {
+	if code, _ := d.MarkCall("web", whoamiID, "", known(f.now)); code != AdminUnknownCall {
 		t.Fatalf("marked what has no id: %s", code)
 	}
 }
@@ -240,7 +261,7 @@ func TestAKnownScriptCoversOnlyItself(t *testing.T) {
 		t.Fatalf("calls %+v", calls)
 	}
 	id := calls[0].ID
-	if code := d.MarkCall("web", hiddenID, id, known(f.now)); code != AdminOK {
+	if code, _ := d.MarkCall("web", hiddenID, id, known(f.now)); code != AdminOK {
 		t.Fatal(code)
 	}
 	f.now = f.now.Add(time.Minute)
@@ -318,7 +339,7 @@ func TestAScriptInBothPowerShellsIsOneCall(t *testing.T) {
 	if len(calls) != 1 || calls[0].ID == "" || calls[0].Count != 2 {
 		t.Fatalf("calls %+v", calls)
 	}
-	if code := d.MarkCall("web", hiddenID, calls[0].ID, known(f.now)); code != AdminOK {
+	if code, _ := d.MarkCall("web", hiddenID, calls[0].ID, known(f.now)); code != AdminOK {
 		t.Fatal(code)
 	}
 	other := seven
@@ -356,14 +377,11 @@ func TestCallsAreBounded(t *testing.T) {
 	f, _ := detectionFixture(t)
 	d := f.srv.Detection
 	total := 0
+	const marks = wire.MaxDetectionKnown + 5
 	for i := range wire.MaxDetectionCalls + 20 {
 		take(t, d, startEvent(f.now.Add(time.Duration(i)*time.Second), fmt.Sprint("whoami ", i), `C:\p.exe`))
-		if i < wire.MaxDetectionKnown+1 {
-			want := AdminOK
-			if i == wire.MaxDetectionKnown {
-				want = AdminTooManyKnown
-			}
-			if code := d.MarkCall("web", whoamiID, callsOf(t, d)[0].ID, known(f.now)); code != want {
+		if i < marks {
+			if code, _ := d.MarkCall("web", whoamiID, callsOf(t, d)[0].ID, known(f.now)); code != AdminOK {
 				t.Fatalf("mark %d: %s", i, code)
 			}
 		}
@@ -381,14 +399,365 @@ func TestCallsAreBounded(t *testing.T) {
 			named++
 		}
 	}
-	if named != wire.MaxDetectionCalls || marked != wire.MaxDetectionKnown || rest != 20 || total != wire.MaxDetectionCalls+20 {
+	const open = wire.MaxDetectionCalls + 20 - marks
+	const kept = wire.MaxDetectionCalls - wire.MaxDetectionKnown
+	if named != wire.MaxDetectionCalls || marked != wire.MaxDetectionKnown || rest != open-kept || total != wire.MaxDetectionKnown+open {
 		t.Fatalf("named %d, known %d, rest %d, total %d", named, marked, rest, total)
+	}
+	// A known call that the view had no room for is still known.
+	if m := take(t, d, startEvent(f.now.Add(time.Hour), "whoami 0", `C:\p.exe`)); m[0].Known != 1 {
+		t.Fatalf("matches %+v", m)
 	}
 
 	f.now = f.now.AddDate(0, 0, 31)
 	take(t, d, startEvent(f.now, "whoami 0", `C:\p.exe`))
-	if c := callsOf(t, d); len(c) != 1 || c[0].Known != nil {
+	if c := callsOf(t, d); len(c) != 1 || c[0].Known != nil || len(d.marks) != 0 {
 		t.Fatalf("a known call unseen for keep_days is still known: %+v", c)
+	}
+}
+
+func TestMarksAreBounded(t *testing.T) {
+	f, _ := detectionFixture(t)
+	d := f.srv.Detection
+	for i := range maxCallMarks {
+		d.setMark(fmt.Sprint(i), []string{whoamiID}, *known(f.now), f.now)
+	}
+	take(t, d, startEvent(f.now, "whoami", `C:\p.exe`))
+	id := callsOf(t, d)[0].ID
+	if code, _ := d.MarkCall("web", whoamiID, id, known(f.now)); code != AdminTooManyKnown || callsOf(t, d)[0].Known != nil {
+		t.Fatal(code)
+	}
+	delete(d.marks, "0")
+	if code, _ := d.MarkCall("web", whoamiID, id, known(f.now)); code != AdminOK {
+		t.Fatal(code)
+	}
+}
+
+// One verdict holds on every host, also on one that runs the call later, until it is taken back anywhere.
+func TestAMarkHoldsOnEveryHost(t *testing.T) {
+	f, dir := detectionFixture(t)
+	d := f.srv.Detection
+	ev := startEvent(f.now, "whoami /all", `C:\p.exe`)
+	take(t, d, ev)
+	onHost(t, d, "db", ev)
+	id := callsOf(t, d)[0].ID
+	if code, rules := d.MarkCall("web", whoamiID, id, known(f.now)); code != AdminOK || len(rules) != 1 {
+		t.Fatal(code, rules)
+	}
+	again, err := NewDetection(dir, d.cfg, func() time.Time { return f.now }, log.New(io.Discard, "", 0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, d := range []*Detection{d, again} {
+		if c := d.View("db").Matches[0].Calls[0]; c.Known == nil || c.Known.Reason != "monitoring" {
+			t.Fatalf("on the other host %+v", c)
+		}
+		if m := onHost(t, d, "new", ev, startEvent(f.now, "whoami /priv", `C:\p.exe`)); m[0].Count != 2 || m[0].Known != 1 {
+			t.Fatalf("on a new host %+v", m)
+		}
+	}
+	d.Forget("web") // the mark is not the host's
+	if m := onHost(t, d, "new", ev); m[0].Known != 1 {
+		t.Fatalf("after its host is gone %+v", m)
+	}
+	if code, _ := d.MarkCall("web", whoamiID, id, nil); code != AdminUnknownCall {
+		t.Fatal(code)
+	}
+	if code, _ := d.MarkCall("db", whoamiID, id, nil); code != AdminOK {
+		t.Fatal(code)
+	}
+	if m := onHost(t, d, "new", ev); m[0].Known != 0 {
+		t.Fatalf("still known after the mark was taken back: %+v", m)
+	}
+}
+
+const allID = "5a0c7be2-41d9-4f36-9b1e-08d3c2f4a617"
+
+const allRule = `title: Whoami All
+id: 5a0c7be2-41d9-4f36-9b1e-08d3c2f4a617
+level: high
+logsource:
+  product: windows
+  category: process_creation
+detection:
+  selection:
+    CommandLine|contains: '/all'
+  condition: selection
+`
+
+// The mark covers the rules the call had matched when a person judged it. One that matches it only later is open.
+func TestAMarkCoversTheRulesMatchedSoFar(t *testing.T) {
+	f, _ := detectionFixture(t)
+	d := f.srv.Detection
+	ev := startEvent(f.now, "whoami /all", `C:\p.exe`)
+	take(t, d, ev)
+	id := callsOf(t, d)[0].ID
+	if code, _ := d.MarkCall("web", whoamiID, id, known(f.now)); code != AdminOK {
+		t.Fatal(code)
+	}
+	addRule(t, d, "all.yml", allRule)
+	knownOf := func() map[string]int {
+		out := map[string]int{}
+		for _, m := range take(t, d, ev) {
+			out[m.Rule] = m.Known
+		}
+		return out
+	}
+	if k := knownOf(); len(k) != 2 || k[whoamiID] != 1 || k[allID] != 0 {
+		t.Fatalf("known %v", k)
+	}
+	later := known(f.now.Add(time.Minute))
+	later.Reason = "looked again"
+	if code, rules := d.MarkCall("web", allID, id, later); code != AdminOK || len(rules) != 2 {
+		t.Fatal(code, rules)
+	}
+	if k := knownOf(); k[whoamiID] != 1 || k[allID] != 1 {
+		t.Fatalf("known %v", k)
+	}
+	for _, m := range d.View("web").Matches {
+		if m.Calls[0].Known.Reason != "looked again" {
+			t.Fatalf("%s: %+v", m.Rule, m.Calls[0].Known)
+		}
+	}
+	if code, rules := d.MarkCall("web", whoamiID, id, nil); code != AdminOK || len(rules) != 2 {
+		t.Fatal(code, rules)
+	}
+	if k := knownOf(); k[whoamiID] != 0 || k[allID] != 0 {
+		t.Fatalf("taken back, but known %v", k)
+	}
+	if code, rules := d.MarkCall("web", whoamiID, id, later); code != AdminOK || len(rules) != 2 {
+		t.Fatalf("one mark for both rules: %s, %v", code, rules)
+	}
+}
+
+// A call that some host runs stays known, and the marks reach the disk without a save per batch.
+func TestAMarkLastsWhileAnyHostRunsTheCall(t *testing.T) {
+	f, dir := detectionFixture(t)
+	d := f.srv.Detection
+	ev := startEvent(f.now, "whoami", `C:\p.exe`)
+	take(t, d, ev)
+	if code, _ := d.MarkCall("web", whoamiID, callsOf(t, d)[0].ID, known(f.now)); code != AdminOK {
+		t.Fatal(code)
+	}
+	for range 3 {
+		f.now = f.now.AddDate(0, 0, 20)
+		ev.Time = f.now
+		onHost(t, d, "db", ev)
+	}
+	ev.Time = f.now
+	if m := take(t, d, ev); m[0].Known != 1 {
+		t.Fatalf("matches %+v", m)
+	}
+	again, err := NewDetection(dir, d.cfg, func() time.Time { return f.now }, log.New(io.Discard, "", 0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m := onHost(t, again, "db", ev); m[0].Known != 1 {
+		t.Fatal("the hub forgot over a restart when a host last ran the call")
+	}
+}
+
+// The marks an earlier hub kept with the calls of a host go on.
+func TestMarksOfAnEarlierHubAreTakenOver(t *testing.T) {
+	f, dir := detectionFixture(t)
+	d := f.srv.Detection
+	ev := startEvent(f.now, "whoami", `C:\p.exe`)
+	take(t, d, ev)
+	id := callsOf(t, d)[0].ID
+	d.hosts["web"].View.Matches[0].Calls[0].Known = known(f.now)
+	if err := saveList(d.file("web"), d.hosts["web"]); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 { // the second hub reads the marks from their own file
+		again, err := NewDetection(dir, d.cfg, func() time.Time { return f.now }, log.New(io.Discard, "", 0))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if c := callsOf(t, again); c[0].ID != id || c[0].Known == nil || c[0].Known.Reason != "monitoring" {
+			t.Fatalf("calls %+v", c)
+		}
+		if m := onHost(t, again, "db", ev); m[0].Known != 1 {
+			t.Fatalf("matches %+v", m)
+		}
+		take(t, again, ev)
+	}
+}
+
+// Damaged marks open every call again; they neither stop the hub nor keep a new mark from being set.
+func TestDamagedMarksOpenEveryCall(t *testing.T) {
+	f, dir := detectionFixture(t)
+	d := f.srv.Detection
+	ev := startEvent(f.now, "whoami", `C:\p.exe`)
+	take(t, d, ev)
+	id := callsOf(t, d)[0].ID
+	if code, _ := d.MarkCall("web", whoamiID, id, known(f.now)); code != AdminOK {
+		t.Fatal(code)
+	}
+	if err := os.WriteFile(d.marksFile, []byte(`[{"call":"`+id), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var said strings.Builder
+	for _, want := range []bool{false, true} {
+		again, err := NewDetection(dir, d.cfg, func() time.Time { return f.now }, log.New(&said, "", 0))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if c := callsOf(t, again); (c[0].Known != nil) != want {
+			t.Fatalf("known %v, want %v", c[0].Known, want)
+		}
+		if code, _ := again.MarkCall("web", whoamiID, id, known(f.now)); !want && code != AdminOK {
+			t.Fatal(code)
+		}
+	}
+	if strings.Count(said.String(), "unreadable") != 1 {
+		t.Fatalf("log %q", said.String())
+	}
+}
+
+func TestAMarkThatCannotBeSavedIsNotSet(t *testing.T) {
+	f, _ := detectionFixture(t)
+	d := f.srv.Detection
+	take(t, d, startEvent(f.now, "whoami", `C:\p.exe`))
+	id := callsOf(t, d)[0].ID
+	good := d.marksFile
+	d.marksFile = filepath.Join(d.cfg.Rules, "none.yml", "x") // below a file
+	if err := os.WriteFile(filepath.Dir(d.marksFile), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if code, _ := d.MarkCall("web", whoamiID, id, known(f.now)); code != AdminStoreFailed || callsOf(t, d)[0].Known != nil {
+		t.Fatal(code)
+	}
+	d.marksFile, good = good, d.marksFile
+	if code, _ := d.MarkCall("web", whoamiID, id, known(f.now)); code != AdminOK {
+		t.Fatal(code)
+	}
+	d.marksFile = good
+	if code, _ := d.MarkCall("web", whoamiID, id, nil); code != AdminStoreFailed || callsOf(t, d)[0].Known == nil {
+		t.Fatal(code)
+	}
+}
+
+// What is drawn anew for each run, or differs per host for the same account, is one call; anything else is not.
+func TestNamesDrawnAnewAreOneCall(t *testing.T) {
+	const a, b = "0b7c3d52-9e14-4f6a-8d21-5c6e7f801234", "F1E2D3C4-1234-4ABC-9DEF-00112233AABB"
+	start := func(line, user, sid string) string {
+		ev := startEvent(time.Time{}, line, `C:\p.exe`)
+		ev.Fields["SubjectUserName"], ev.Fields["SubjectUserSid"] = user, sid
+		return callID(ev)
+	}
+	line := func(l string) string { return start(l, "someone", "S-1-5-21-1-2-3-1001") }
+	file := func(p string) string {
+		return callID(scriptEvent(time.Time{}, strings.Repeat("a", detection.MaxScriptLen), "S-1-5-18", p))
+	}
+	for what, c := range map[string]struct {
+		one, other string
+		same       bool
+	}{
+		"a script a build agent wrote": {line(`pwsh -Command ". 'C:\agent\_work\_temp\` + a + `.ps1'"`), line(`pwsh -Command ". 'C:\agent\_work\_temp\` + b + `.ps1'"`), true},
+		"a script in a session's Temp": {line(`powershell -File C:\Users\someone\AppData\Local\Temp\2\` + a + `.ps1`), line(`powershell -File C:\Users\someone\AppData\Local\Temp\13\` + b + `.ps1`), true},
+		"the compiler's arguments":     {line(`csc.exe /noconfig @"C:\Windows\Temp\ab12cd34\ab12cd34.cmdline"`), line(`csc.exe /noconfig @"C:\Windows\Temp\zz98yy76\zz98yy76.cmdline"`), true},
+		"the same without a folder":    {line(`csc.exe @"C:\Windows\Temp\ab12cd34.cmdline"`), line(`csc.exe @"C:\Windows\Temp\zz98yy76.cmdline"`), true},
+		"the system on two hosts":      {start("whoami", "WEB$", "S-1-5-18"), start("whoami", "DB$", "S-1-5-18"), true},
+		"a service in two languages":   {start("whoami", "LOCAL SERVICE", "S-1-5-19"), start("whoami", "LOKALER DIENST", "S-1-5-19"), true},
+		"a script file":                {file(`C:\ProgramData\Tool\` + a + `.ps1`), file(`C:\ProgramData\Tool\` + b + `.ps1`), true},
+		"a folder of a script file":    {file(`C:\ProgramData\` + a + `\x.ps1`), file(`C:\ProgramData\` + b + `\x.ps1`), true},
+
+		"another folder":                {line(`powershell -File C:\ProgramData\` + a + `.ps1`), line(`powershell -File C:\ProgramData\` + b + `.ps1`), false},
+		"a program in Temp":             {line(`C:\Windows\Temp\` + a + `.exe`), line(`C:\Windows\Temp\` + b + `.exe`), false},
+		"a script file that goes on":    {line(`C:\Windows\Temp\` + a + `.ps1.exe`), line(`C:\Windows\Temp\` + b + `.ps1.exe`), false},
+		"a name that is not random":     {line(`powershell -File C:\Windows\Temp\setup.ps1`), line(`powershell -File C:\Windows\Temp\other.ps1`), false},
+		"a class id":                    {line(`rundll32.exe -sta {` + a + `}`), line(`rundll32.exe -sta {` + b + `}`), false},
+		"what follows the script":       {line(`powershell -File C:\Windows\Temp\` + a + `.ps1 -Mode Test`), line(`powershell -File C:\Windows\Temp\` + b + `.ps1 -Mode Run`), false},
+		"another drive":                 {line(`powershell -File C:\Temp\` + a + `.ps1`), line(`powershell -File D:\Temp\` + b + `.ps1`), false},
+		"two computers in the domain":   {start("whoami", "WEB$", "S-1-5-21-1-2-3-1101"), start("whoami", "DB$", "S-1-5-21-1-2-3-1102"), false},
+		"the system and a service":      {start("whoami", "WEB$", "S-1-5-18"), start("whoami", "WEB$", "S-1-5-20"), false},
+		"a user named like the system":  {start("whoami", "S-1-5-18x", "S-1-5-21-1-2-3-1001"), start("whoami", "WEB$", "S-1-5-18"), false},
+		"a product id in a script file": {file(`C:\ProgramData\{` + a + `}\x.ps1`), file(`C:\ProgramData\{` + b + `}\x.ps1`), false},
+	} {
+		if c.one == "" || c.other == "" || (c.one == c.other) != c.same {
+			t.Errorf("%s: %q, %q", what, c.one, c.other)
+		}
+	}
+	// A value that may be cut has no id, however short it gets without its random names.
+	if id := line(strings.Repeat(`C:\Windows\Temp\`+a+`.ps1 `, 80)); id != "" {
+		t.Errorf("a cut command line has the id %s", id)
+	}
+}
+
+func signedScript(at time.Time, script, user, path string) detection.Event {
+	ev := scriptEvent(at, script, user, path)
+	ev.Signer = detection.SignerMicrosoft
+	return ev
+}
+
+// A script its publisher signed is known without a mark, under every rule and on every host. It stays in the view.
+func TestASignedScriptIsKnown(t *testing.T) {
+	f, _ := detectionFixture(t)
+	d := f.srv.Detection
+	addRule(t, d, "hidden.yml", hiddenRule)
+	const system, file = "S-1-5-18", `C:\Program Files\Thing\Thing.psm1`
+	script, other := strings.Repeat("a", detection.MaxScriptLen), strings.Repeat("b", detection.MaxScriptLen)
+
+	take(t, d, scriptEvent(f.now, script, system, file)) // before the agent could tell
+	if c := callsOf(t, d); len(c) != 1 || c[0].Known != nil || c[0].Signer != "" {
+		t.Fatalf("calls %+v", c)
+	}
+	f.now = f.now.Add(time.Minute)
+	m := take(t, d, signedScript(f.now, script, system, file), scriptEvent(f.now, other, system, file))
+	if len(m) != 1 || m[0].Count != 2 || m[0].Known != 1 {
+		t.Fatalf("matches %+v", m)
+	}
+	calls := callsOf(t, d)
+	if len(calls) != 2 {
+		t.Fatalf("calls %+v", calls)
+	}
+	id := ""
+	for _, c := range calls {
+		signed := c.Signer == detection.SignerMicrosoft
+		if signed != (c.Known != nil) || signed && (c.Count != 2 || c.Known.By != "hub" || c.Known.Reason == "" || c.Known.At.IsZero()) {
+			t.Fatalf("call %+v", c)
+		}
+		if signed {
+			id = c.ID
+		}
+	}
+	// There is no mark to take back; a person can still set one.
+	for _, k := range []*wire.DetectionKnownView{nil, known(f.now)} {
+		code, _ := d.MarkCall("web", hiddenID, id, k)
+		if want := map[bool]AdminCode{true: AdminAlready, false: AdminOK}[k == nil]; code != want {
+			t.Fatalf("mark %v: %s", k, code)
+		}
+	}
+	if c := callsOf(t, d); !slices.ContainsFunc(c, func(c wire.DetectionCallView) bool { return c.ID == id && c.Known.By == "ha:operator" }) {
+		t.Fatalf("a person's mark comes first: %+v", c)
+	}
+}
+
+// Only a script the agent read completely can be known by its signature, and only by a publisher the hub knows.
+func TestASignatureCountsOnlyForANamedScript(t *testing.T) {
+	const system, file = "S-1-5-18", `C:\p.ps1`
+	script := strings.Repeat("a", detection.MaxScriptLen)
+	for what, change := range map[string]func(ev *detection.Event){
+		"no name":               func(ev *detection.Event) { ev.Script = "" },
+		"no user":               func(ev *detection.Event) { ev.User = "" },
+		"a path that is cut":    func(ev *detection.Event) { ev.Fields["Path"] = strings.Repeat("x", detection.MaxFieldLen) },
+		"another publisher":     func(ev *detection.Event) { ev.Signer = "someone" },
+		"a process start":       func(ev *detection.Event) { *ev = startEvent(ev.Time, "whoami", `C:\p.exe`); ev.Signer = "microsoft" },
+		"a start with a script": func(ev *detection.Event) { ev.ID = 4688; ev.Channel = "Security" },
+	} {
+		ev := signedScript(time.Time{}, script, system, file)
+		if c := callOf(&sigma.Rule{}, ev); c.Signer != detection.SignerMicrosoft {
+			t.Fatalf("signed: %+v", c)
+		}
+		change(&ev)
+		if c := callOf(&sigma.Rule{}, ev); c.Signer != "" {
+			t.Errorf("%s: %+v", what, c)
+		}
+	}
+	ev := signedScript(time.Time{}, script, system, file)
+	ev.Signer = "not a code"
+	if o := boundEvents(&detection.Batch{Events: []detection.Event{ev}}); o.whole() {
+		t.Error("took a signer that is no code")
 	}
 }
 
@@ -454,7 +823,8 @@ func TestKnownCallThroughTheHub(t *testing.T) {
 	if k := callsOf(t, d)[0].Known; k == nil || k.By != "ha:operator" || k.Reason != "monitoring" || !k.At.Equal(f.now) {
 		t.Fatalf("known %+v", k)
 	}
-	if e := eventsOf(t, f, "known_call", "web"); len(e) != 1 || e[0]["reason"] != "monitoring" || e[0]["client"] != "operator" {
+	if e := eventsOf(t, f, "known_call", "web"); len(e) != 1 || e[0]["reason"] != "monitoring" || e[0]["client"] != "operator" ||
+		fmt.Sprint(e[0]["rules"]) != "["+whoamiID+"]" {
 		t.Fatalf("events %v", e)
 	}
 	if code := ask(operator, wire.KnownCall{Rule: whoamiID, Call: id}); code != string(AdminOK) || callsOf(t, d)[0].Known != nil {
