@@ -79,15 +79,19 @@ var Catalog = []Query{
 	{Channel: "Microsoft-Windows-Bits-Client/Operational", IDs: []int{3, 59, 60}},
 }
 
-// Bounds of what an agent sends and the hub takes (ADR-0195). An agent cuts a longer value to MaxFieldLen and leaves
-// out fields beyond MaxFields; the hub refuses a message that still exceeds them.
+// Bounds of what an agent sends and the hub takes (ADR-0195). An agent cuts a longer value to what its hub takes
+// (Limits) and leaves out fields beyond MaxFields; the hub refuses a message that still exceeds them.
 const (
 	MaxEventsPerMessage = 500
 	MaxFields           = 64
 	MaxFieldNameLen     = 64
-	MaxFieldLen         = 4096
-	// MaxScriptTextLen bounds the ScriptText of a script block instead of MaxFieldLen, at a hub that announced
-	// wire.FeatureScriptText. Written as JSON, where one character can take six bytes, it still fits into one message.
+	// MaxFieldLen bounds a value at a hub that did not announce wire.FeatureLongFields.
+	MaxFieldLen = 4096
+	// MaxLongFieldLen bounds it at one that did: the longest command line of Windows, 32 767 characters of UTF-16, of
+	// which each takes at most three bytes in UTF-8 (ADR-0262).
+	MaxLongFieldLen = 96 << 10
+	// MaxScriptTextLen bounds the ScriptText of a script block instead, at a hub that announced wire.FeatureScriptText.
+	// Written as JSON, where one character can take six bytes, it still fits into one message.
 	MaxScriptTextLen = 256 << 10
 	MaxChannelLen    = 128
 	MaxProviderLen   = 128
@@ -104,8 +108,12 @@ const (
 	MaxDropped = 60 * MaxEventsPerMinute
 )
 
+// Limits is how many bytes of a value a hub takes: of the ScriptText of a script block, and of any other field.
+type Limits struct{ Script, Field int }
+
 // Batch is what an agent sends with one events message: the events since the last one, how many it dropped over its
-// budget in that time, and the state of every catalog channel.
+// budget or buffer in that time, and the state of every catalog channel. Dropped also counts an event that goes with cut
+// values because too many long ones waited: the rules did not see all of it.
 type Batch struct {
 	Events   []Event   `json:"events,omitempty"`
 	Dropped  int       `json:"dropped,omitempty"`

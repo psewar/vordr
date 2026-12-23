@@ -425,7 +425,7 @@ func boundEvents(b *detection.Batch) *outOfBounds {
 			return o
 		}
 		for k, v := range e.Fields {
-			limit := detection.MaxFieldLen
+			limit := detection.MaxLongFieldLen
 			if k == detection.ScriptText && e.IsScriptBlock() {
 				limit = detection.MaxScriptTextLen
 			}

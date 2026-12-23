@@ -309,7 +309,7 @@ func (s *Server) features() []string {
 		f = append(f, wire.FeatureReadings)
 	}
 	if s.Detection != nil {
-		f = append(f, wire.FeatureDetection, wire.FeatureScriptText)
+		f = append(f, wire.FeatureDetection, wire.FeatureScriptText, wire.FeatureLongFields)
 	}
 	if s.Packages == nil {
 		return f

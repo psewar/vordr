@@ -152,24 +152,34 @@ func TestEventsMessageFits(t *testing.T) {
 	}
 }
 
-// The reader cuts long scripts for a hub that did not announce that it takes them whole.
+// The reader cuts long values for a hub that did not announce that it takes them whole: it would refuse the message.
 func TestEventsAskForWhatTheHubTakes(t *testing.T) {
+	const short, script, long = detection.MaxFieldLen, detection.MaxScriptTextLen, detection.MaxLongFieldLen
 	c, src := &Client{}, &fakeEventSource{}
-	for _, f := range [][]string{{wire.FeatureDetection}, {wire.FeatureDetection, wire.FeatureScriptText}, nil} {
-		c.setFeatures(f)
-		if m := c.nextEvents(src); m.T != wire.TEvents || src.scriptText != slices.Contains(f, wire.FeatureScriptText) {
-			t.Errorf("hub with %v: whole texts %v", f, src.scriptText)
+	for _, h := range []struct {
+		features []string
+		want     detection.Limits
+	}{
+		{nil, detection.Limits{Script: short, Field: short}},
+		{[]string{wire.FeatureDetection}, detection.Limits{Script: short, Field: short}},
+		{[]string{wire.FeatureDetection, wire.FeatureScriptText}, detection.Limits{Script: script, Field: short}},
+		{[]string{wire.FeatureDetection, wire.FeatureLongFields}, detection.Limits{Script: short, Field: long}},
+		{[]string{wire.FeatureDetection, wire.FeatureScriptText, wire.FeatureLongFields}, detection.Limits{Script: script, Field: long}},
+	} {
+		c.setFeatures(h.features)
+		if m := c.nextEvents(src); m.T != wire.TEvents || src.limits != h.want {
+			t.Errorf("hub with %v: %+v, want %+v", h.features, src.limits, h.want)
 		}
 	}
 }
 
 type fakeEventSource struct {
-	batches    chan detection.Batch
-	scriptText bool
+	batches chan detection.Batch
+	limits  detection.Limits
 }
 
-func (f *fakeEventSource) Take(scriptText bool) detection.Batch {
-	f.scriptText = scriptText
+func (f *fakeEventSource) Take(l detection.Limits) detection.Batch {
+	f.limits = l
 	select {
 	case b := <-f.batches:
 		return b

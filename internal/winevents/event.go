@@ -2,6 +2,7 @@ package winevents
 
 import (
 	"encoding/xml"
+	"maps"
 	"strconv"
 	"strings"
 	"time"
@@ -81,7 +82,7 @@ func parseEvent(channel string, raw []byte) (detection.Event, *scriptPart, bool)
 				unnamed++
 				name = "Data" + strconv.Itoa(unnamed)
 			}
-			if name == detection.ScriptText && ev.IsScriptBlock() {
+			if isScriptText(ev, name) {
 				f.put(name, d.Value) // Take cuts it into pieces
 				continue
 			}
@@ -101,7 +102,8 @@ func parseEvent(channel string, raw []byte) (detection.Event, *scriptPart, bool)
 
 type fields map[string]string
 
-func (f fields) add(name, value string) { f.put(name, cut(value, detection.MaxFieldLen)) }
+// add takes the longest value any hub does; Take cuts it to what its hub takes.
+func (f fields) add(name, value string) { f.put(name, cut(value, detection.MaxLongFieldLen)) }
 
 func (f fields) put(name, value string) {
 	name = cut(name, detection.MaxFieldNameLen)
@@ -112,6 +114,32 @@ func (f fields) put(name, value string) {
 		return
 	}
 	f[name] = value
+}
+
+// cutFields cuts the values of ev to at most limit bytes, but for the text of a script block, which goes in pieces.
+func cutFields(ev detection.Event, limit int) detection.Event {
+	ev.Fields = maps.Clone(ev.Fields) // the event may stay for the next Take
+	for name, value := range ev.Fields {
+		if !isScriptText(ev, name) {
+			ev.Fields[name] = cut(value, limit)
+		}
+	}
+	return ev
+}
+
+// longText is how many bytes the values of ev take that not every hub takes whole.
+func longText(ev detection.Event) int {
+	n := 0
+	for name, value := range ev.Fields {
+		if len(value) > detection.MaxFieldLen && !isScriptText(ev, name) {
+			n += len(value)
+		}
+	}
+	return n
+}
+
+func isScriptText(ev detection.Event, name string) bool {
+	return name == detection.ScriptText && ev.IsScriptBlock()
 }
 
 // cut shortens s to at most n bytes without splitting a character.

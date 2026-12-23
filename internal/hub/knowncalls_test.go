@@ -10,6 +10,7 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/psewar/vordr/internal/detection"
 	"github.com/psewar/vordr/internal/sigma"
@@ -105,10 +106,12 @@ func TestAKnownCallCoversOnlyItself(t *testing.T) {
 func TestACallThatIsNotExactHasNoID(t *testing.T) {
 	at := time.Date(2026, 5, 20, 12, 0, 0, 0, time.UTC)
 	for name, change := range map[string]func(e *detection.Event){
-		"no command line": func(e *detection.Event) { delete(e.Fields, "CommandLine") },
-		"no parent":       func(e *detection.Event) { e.Fields["ParentProcessName"] = "" },
-		"maybe cut":       func(e *detection.Event) { e.Fields["CommandLine"] = strings.Repeat("x", detection.MaxFieldLen-3) },
-		"another event":   func(e *detection.Event) { e.ID = 4624 },
+		"no command line":         func(e *detection.Event) { delete(e.Fields, "CommandLine") },
+		"no parent":               func(e *detection.Event) { e.Fields["ParentProcessName"] = "" },
+		"maybe cut":               func(e *detection.Event) { e.Fields["CommandLine"] = strings.Repeat("x", detection.MaxFieldLen-3) },
+		"maybe cut by its source": func(e *detection.Event) { e.Fields["CommandLine"] = strings.Repeat("x", 3*detection.MaxFieldLen) },
+		"the longest":             func(e *detection.Event) { e.Fields["CommandLine"] = strings.Repeat("x", detection.MaxLongFieldLen) },
+		"another event":           func(e *detection.Event) { e.ID = 4624 },
 	} {
 		e := startEvent(at, "whoami", `C:\p.exe`)
 		if callID(e) == "" {
@@ -127,8 +130,70 @@ func TestACallThatIsNotExactHasNoID(t *testing.T) {
 
 // The marks a hub has kept stay with their starts.
 func TestTheIDOfAStartStays(t *testing.T) {
-	if id := callID(startEvent(time.Time{}, "whoami /all", `C:\p.exe`)); id != "d00e3e7df5fd817afe545560ea7fe988" {
-		t.Fatal(id)
+	for line, want := range map[string]string{
+		"whoami /all": "d00e3e7df5fd817afe545560ea7fe988",
+		strings.Repeat("x", detection.MaxFieldLen-utf8.UTFMax): "4072616431a0643ea24d6ce4f995f40a", // the longest with an id
+	} {
+		if id := callID(startEvent(time.Time{}, line, `C:\p.exe`)); id != want {
+			t.Errorf("%d bytes: %s", len(line), id)
+		}
+	}
+}
+
+// Command lines that differ only far behind are never one call, and none of them passes for a known one: whether the
+// value came whole, or cut by an older agent or by what logged it.
+func TestLongCommandLinesAreNotOneCall(t *testing.T) {
+	f, _ := detectionFixture(t)
+	d := f.srv.Detection
+	start := "whoami " + strings.Repeat("x", detection.MaxFieldLen-utf8.UTFMax-len("whoami "))
+	take(t, d, startEvent(f.now, start, `C:\p.exe`))
+	id := callsOf(t, d)[0].ID
+	if code := d.MarkCall("web", whoamiID, id, known(f.now)); code != AdminOK {
+		t.Fatal(code)
+	}
+	long := start + strings.Repeat("x", 28000)
+	f.now = f.now.Add(time.Minute)
+	m := take(t, d, startEvent(f.now, start+"xxxx", `C:\p.exe`), startEvent(f.now, long+"1", `C:\p.exe`),
+		startEvent(f.now, long+"2", `C:\p.exe`), startEvent(f.now, start, `C:\p.exe`))
+	if len(m) != 1 || m[0].Count != 4 || m[0].Known != 1 {
+		t.Fatalf("matches %+v", m)
+	}
+	for _, c := range callsOf(t, d) {
+		if c.ID != id && (c.ID != "" || c.Known != nil || c.Count != 3) || c.ID == id && c.Count != 2 {
+			t.Errorf("call %q, known %v, %d times", c.ID, c.Known, c.Count)
+		}
+	}
+	if code := d.MarkCall("web", whoamiID, "", known(f.now)); code != AdminUnknownCall {
+		t.Fatalf("marked what has no id: %s", code)
+	}
+}
+
+// A rule sees the end of the longest command line, and the view keeps its start.
+func TestTheEndOfALongCommandLineMatches(t *testing.T) {
+	f, _ := detectionFixture(t)
+	d := f.srv.Detection
+	const rule = "title: Evil\nid: 3c6f0d1e-9a42-4b7d-8e15-2f7a6b5c4d30\nlevel: high\n" +
+		"logsource: {product: windows, category: process_creation}\n" +
+		"detection:\n  selection:\n    CommandLine|endswith: ' -run evil'\n  condition: selection\n"
+	if err := os.WriteFile(filepath.Join(d.cfg.Rules, "evil.yml"), []byte(rule), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.Reload(); err != nil {
+		t.Fatal(err)
+	}
+	const end = " -run evil"
+	line := `C:\t.exe ` + strings.Repeat("\u20ac", 32767-len(`C:\t.exe `)-len(end)) + end
+	ev := startEvent(f.now, line, `C:\p.exe`)
+	ev.Fields["NewProcessName"] = `C:\t.exe`
+	b := detection.Batch{Events: []detection.Event{ev}}
+	if o := boundEvents(&b); !o.whole() {
+		t.Fatalf("refused: %v", o.notTaken())
+	}
+	if m := take(t, d, ev); len(m) != 1 || m[0].Count != 1 {
+		t.Fatalf("matches %+v", m)
+	}
+	if got := callsOf(t, d)[0].Fields["CommandLine"]; len(got) > maxDetectionFieldLen || !strings.HasPrefix(line, got) {
+		t.Fatalf("kept %d bytes", len(got))
 	}
 }
 

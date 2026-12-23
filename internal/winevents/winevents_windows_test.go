@@ -40,7 +40,7 @@ func waitFor(t *testing.T, w *Watcher, done func(detection.Batch) bool) detectio
 	t.Helper()
 	var all detection.Batch
 	for deadline := time.Now().Add(15 * time.Second); time.Now().Before(deadline); time.Sleep(100 * time.Millisecond) {
-		b := w.Take(true)
+		b := w.Take(newHub)
 		all.Events = append(all.Events, b.Events...)
 		all.Dropped += b.Dropped
 		all.Channels = b.Channels
@@ -72,7 +72,7 @@ func TestStartReadsANewEvent(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	w := Start(ctx, []detection.Query{{Channel: "Application", IDs: []int{id}}}, 0, nil)
-	if got := states(w.Take(true))["Application"]; got != detection.ChannelOK {
+	if got := states(w.Take(newHub))["Application"]; got != detection.ChannelOK {
 		t.Fatalf("Application: %s", got)
 	}
 	writeEvents(t, id, marker)
@@ -129,7 +129,7 @@ func TestStartReportsAMissingChannel(t *testing.T) {
 		{Channel: "Vordr-Test-Not-There/Operational", IDs: []int{1}},
 		{Channel: "Application", IDs: []int{1}},
 	}, 0, nil)
-	got := states(w.Take(true))
+	got := states(w.Take(newHub))
 	if got["Vordr-Test-Not-There/Operational"] != detection.ChannelMissing || got["Application"] != detection.ChannelOK {
 		t.Fatalf("states %v", got)
 	}
@@ -139,7 +139,7 @@ func TestStartWithTheCatalog(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	w := Start(ctx, detection.Catalog, 0, nil)
-	b := w.Take(true)
+	b := w.Take(newHub)
 	if len(b.Channels) != len(detection.Catalog) {
 		t.Fatalf("channels %v", b.Channels)
 	}
@@ -210,7 +210,7 @@ func TestARealScriptHasOneName(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	w := Start(ctx, []detection.Query{{Channel: detection.ScriptBlockChannel, IDs: []int{detection.ScriptBlockID}}}, 0, nil)
-	if got := states(w.Take(true))[detection.ScriptBlockChannel]; got != detection.ChannelOK {
+	if got := states(w.Take(newHub))[detection.ScriptBlockChannel]; got != detection.ChannelOK {
 		t.Skipf("%s: %s", detection.ScriptBlockChannel, got)
 	}
 	const runs = 3
@@ -222,7 +222,7 @@ func TestARealScriptHasOneName(t *testing.T) {
 	}
 	time.Sleep(2 * time.Second) // the log writes with a delay
 	blocks, names, texts := map[string]int{}, map[string]int{}, map[string]int{}
-	for b := w.Take(true); len(b.Events) > 0; b = w.Take(true) {
+	for b := w.Take(newHub); len(b.Events) > 0; b = w.Take(newHub) {
 		for _, ev := range b.Events {
 			if strings.Contains(ev.Fields["ScriptBlockText"], marker) {
 				blocks[ev.Fields["ScriptBlockId"]]++
@@ -245,5 +245,28 @@ func TestARealScriptHasOneName(t *testing.T) {
 		if n != 1 {
 			t.Errorf("run %s: %d events", id, n)
 		}
+	}
+}
+
+// The classic PowerShell log holds the whole command line of a start, and so does the event the agent sends.
+func TestARealCommandLineIsWhole(t *testing.T) {
+	const channel, end = "Windows PowerShell", " the-end"
+	marker := "vordr-line-" + strconv.FormatInt(time.Now().UnixNano(), 36)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	w := Start(ctx, []detection.Query{{Channel: channel, IDs: []int{400}}}, 0, nil)
+	if got := states(w.Take(newHub))[channel]; got != detection.ChannelOK {
+		t.Skipf("%s: %s", channel, got)
+	}
+	comment := marker + strings.Repeat("\u20ac", 30000) + end
+	if out, err := exec.Command("powershell.exe", "-NoProfile", "-NonInteractive", "-Command", "exit 0 # "+comment).CombinedOutput(); err != nil {
+		t.Skipf("PowerShell: %v: %s", err, out)
+	}
+	b := waitFor(t, w, func(b detection.Batch) bool {
+		return slices.ContainsFunc(b.Events, func(e detection.Event) bool { return strings.Contains(e.Fields["Data3"], marker) })
+	})
+	i := slices.IndexFunc(b.Events, func(e detection.Event) bool { return strings.Contains(e.Fields["Data3"], marker) })
+	if v := b.Events[i].Fields["Data3"]; !strings.Contains(v, comment) {
+		t.Fatalf("the end is missing: %d bytes", len(v))
 	}
 }

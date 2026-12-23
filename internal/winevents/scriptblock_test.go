@@ -73,7 +73,7 @@ func whole(t *testing.T, events ...logged) detection.Event {
 	t.Helper()
 	w := newWatcher(nil, 0, newClock().now)
 	read(t, w, events...)
-	got := w.Take(true).Events
+	got := w.Take(newHub).Events
 	if len(got) != 1 || w.waiting != 0 || len(w.blocks) != 0 {
 		t.Fatalf("%d events, %d still wait", len(got), w.waiting)
 	}
@@ -135,7 +135,7 @@ func TestAnIncompleteScriptHasNoName(t *testing.T) {
 		read(t, w, c.change(split("a", parts, 2))...)
 		clock.t = clock.t.Add(partWait)
 		var texts []string
-		for _, ev := range w.Take(true).Events {
+		for _, ev := range w.Take(newHub).Events {
 			texts = append(texts, ev.Fields[detection.ScriptText])
 			if ev.Script != "" || ev.User != "" {
 				t.Errorf("%s: named %+v", what, ev)
@@ -157,12 +157,12 @@ func TestTakeWaitsForTheRestOfAScript(t *testing.T) {
 	events := split("a", script, 30)
 	read(t, w, events[0])
 	w.add(event(1), nil)
-	if got := w.Take(true).Events; len(got) != 1 || got[0].ID != 4624 {
+	if got := w.Take(newHub).Events; len(got) != 1 || got[0].ID != 4624 {
 		t.Fatalf("events %+v", got)
 	}
 	c.t = c.t.Add(partWait - 1)
 	read(t, w, events[1:]...)
-	got := w.Take(true).Events
+	got := w.Take(newHub).Events
 	if len(got) != 1 || got[0].Script == "" {
 		t.Fatalf("events %+v", got)
 	}
@@ -175,7 +175,7 @@ func TestScriptsLoggedAtTheSameTime(t *testing.T) {
 		read(t, w, a[i], b[i])
 	}
 	names := map[string]int{}
-	for _, ev := range w.Take(true).Events {
+	for _, ev := range w.Take(newHub).Events {
 		names[ev.Script]++
 	}
 	if len(names) != 2 || names[scriptOf(t, a)] != 1 || names[scriptOf(t, b)] != 1 {
@@ -204,7 +204,12 @@ func TestWaitingScriptsAreBounded(t *testing.T) {
 
 func rule(t *testing.T, detect string) *sigma.Set {
 	t.Helper()
-	r, reason := sigma.Parse([]byte("title: t\nstatus: test\nlevel: high\nlogsource: {product: windows, category: ps_script}\n"+
+	return ruleOn(t, "category: ps_script", detect)
+}
+
+func ruleOn(t *testing.T, logsource, detect string) *sigma.Set {
+	t.Helper()
+	r, reason := sigma.Parse([]byte("title: t\nstatus: test\nlevel: high\nlogsource: {product: windows, "+logsource+"}\n"+
 		"detection:\n"+detect), sigma.Low)
 	if reason != "" {
 		t.Fatal(reason)
@@ -263,7 +268,7 @@ func TestAPatternIsFoundWhereverItStands(t *testing.T) {
 			}
 			w := newWatcher(nil, 0, newClock().now)
 			read(t, w, events...)
-			older := w.Take(false).Events
+			older := w.Take(oldHub).Events
 			for _, ev := range older {
 				if len(ev.Fields[detection.ScriptText]) > detection.MaxFieldLen || ev.Script == "" {
 					t.Fatalf("an older hub refuses %d bytes, or misses the name %q", len(ev.Fields[detection.ScriptText]), ev.Script)
@@ -336,7 +341,7 @@ func TestPiecesOverlap(t *testing.T) {
 
 // Whatever a Take hands out fits into one message and what does not waits for the next one: nothing is dropped.
 func TestLongScriptsFitIntoMessages(t *testing.T) {
-	for _, scriptText := range []bool{true, false} {
+	for _, limits := range []detection.Limits{newHub, oldHub} {
 		w := newWatcher(nil, detection.MaxEventsPerMinute, newClock().now)
 		texts := []string{
 			strings.Repeat("<", detection.MaxScriptTextLen), // six bytes each in JSON
@@ -352,7 +357,7 @@ func TestLongScriptsFitIntoMessages(t *testing.T) {
 		others, messages := 0, 0
 		for len(w.events) > 0 {
 			messages++
-			b := w.Take(scriptText)
+			b := w.Take(limits)
 			raw, err := json.Marshal(wire.Events{T: wire.TEvents, Batch: b})
 			if err != nil || len(raw) > wire.MaxEvents || len(b.Events) == 0 || len(b.Events) > detection.MaxEventsPerMessage || b.Dropped != 0 {
 				t.Fatalf("message of %d bytes, %d events, %d dropped: %v", len(raw), len(b.Events), b.Dropped, err)
@@ -366,7 +371,7 @@ func TestLongScriptsFitIntoMessages(t *testing.T) {
 			}
 		}
 		if len(found) != 3 || others != 1 || messages < 2 {
-			t.Errorf("whole texts %v: found %d scripts and %d other events in %d messages", scriptText, len(found), others, messages)
+			t.Errorf("hub that takes %+v: found %d scripts and %d other events in %d messages", limits, len(found), others, messages)
 		}
 	}
 }
@@ -388,7 +393,7 @@ func TestBufferedTextIsBounded(t *testing.T) {
 		t.Fatal("takes another script although the text still waits")
 	}
 	for len(w.events) > 0 {
-		w.Take(true)
+		w.Take(newHub)
 	}
 	read(t, w, split("b", script, len(script))...)
 	if len(w.events) != 1 || w.dropped != 0 {
@@ -398,13 +403,13 @@ func TestBufferedTextIsBounded(t *testing.T) {
 
 // A script block without the numbers that say where it belongs goes alone, with its whole text.
 func TestAnEventThatIsNoPartIsNotCut(t *testing.T) {
-	l := split("", strings.Repeat("x", 2*detection.MaxFieldLen)+evil, 1<<20)[0]
+	l := split("", strings.Repeat("x", 2*detection.MaxLongFieldLen)+evil, 1<<20)[0]
 	ev, part, ok := parseEvent(detection.ScriptBlockChannel, []byte(l.xml()))
 	if !ok || part != nil || !strings.HasSuffix(ev.Fields[detection.ScriptText], evil) {
 		t.Fatalf("part %v, ok %v, %d bytes", part, ok, len(ev.Fields[detection.ScriptText]))
 	}
 	ev, _, _ = parseEvent("Windows PowerShell", []byte(l.xml()))
-	if n := len(ev.Fields[detection.ScriptText]); n != detection.MaxFieldLen {
+	if n := len(ev.Fields[detection.ScriptText]); n != detection.MaxLongFieldLen {
 		t.Fatalf("another channel: %d bytes", n)
 	}
 }
