@@ -380,6 +380,11 @@ func (r *Registry) SetReportAt(node string, rep wire.Report, received time.Time)
 func pendingCount(rep wire.Report) (int, bool) {
 	n := 0
 	for _, s := range rep.Sources {
+		if s.Source == source.DeviceHealth {
+			// The device's own state (ADR-0271) carries no updates: a degraded array is a problem, but the updates the
+			// device offers stay known beside it.
+			continue
+		}
 		if s.State == protocol.SourceCheckFailed || s.State == protocol.SourceUnknown {
 			return 0, false
 		}

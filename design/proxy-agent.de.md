@@ -182,7 +182,8 @@ health:
   abruft: älter als `stale_hours` oder nach einem Start fehlend, sagt der Fakt `sources_unchecked: true`, dass Updates
   aus anderen Quellen nicht bekannt sind. Disks, Verbünde und das Alter von DSMs Prüfung bilden die Quelle
   `device-health` des Berichts, `check_failed` mit dem dringendsten Code (`raid_degraded`, dann `disk_warning`, dann
-  `device_check_stale`). Eine Konfigurationssicherung gibt es nicht: `check-config` lehnt `config_backup` und
+  `device_check_stale`); die Leitstelle zählt die Updates ohne sie, so bleiben sie neben einem Problem des Geräts
+  bekannt. Eine Konfigurationssicherung gibt es nicht: `check-config` lehnt `config_backup` und
   `install` ab, eine Adresse, Zugangsdaten und Zertifikat, und `storage.volumes` ohne `path`; die eigene Wurzel des
   Containers und `/boot` werden nicht gemeldet.
 - **Fakten** kommen vom Treiber: Produkt und Firmware als `os`, der Treiber als `os_id`, Modell, Update-Kanal, ob das

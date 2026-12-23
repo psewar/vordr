@@ -177,7 +177,8 @@ health:
   update server, is `device_check_stale`. The package center's list is written when it fetches its sources: older than
   `stale_hours`, or missing after a start, the fact `sources_unchecked: true` says that updates from other sources are
   not known. Disks, arrays and the age of DSM's check form the report's source `device-health`, `check_failed` with the
-  most urgent code (`raid_degraded`, then `disk_warning`, then `device_check_stale`). There is no configuration backup:
+  most urgent code (`raid_degraded`, then `disk_warning`, then `device_check_stale`); the hub counts the updates without
+  it, so they stay known beside a problem of the device. There is no configuration backup:
   `check-config` refuses `config_backup` and `install`, an address, credentials and certificate, and `storage.volumes`
   without `path`; the container's own root and `/boot` are not reported.
 - **Facts** come from the driver: product and firmware as `os`, the driver as `os_id`, model, update channel, whether

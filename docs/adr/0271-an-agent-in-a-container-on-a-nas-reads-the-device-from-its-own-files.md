@@ -83,7 +83,8 @@ Chosen: **option 1**, driver `synology-dsm-files`.
 * **Health.** Disks, arrays and the age of DSM's update check form a source of their own in the report,
   `device-health`, like the configuration backup of other instances: `check_failed` with the most urgent code
   (`raid_degraded`, then `disk_warning`, then `device_check_stale`), all findings in its detail. A failed check of the
-  firmware sends none.
+  firmware sends none. The hub counts the updates without it: a finding is the host's problem, and the updates the
+  device offers stay known beside it.
 * **Strict formats.** Each file is read by its known keys. A missing file, a missing key or an unknown shape gives the
   fixed code `device_format_unknown` with the file's name, never a guess
   ([ADR-0007](0007-fixed-codes-instead-of-error-texts.md)). The age of each result is reported. An update check older
