@@ -37,10 +37,15 @@ func Supported() bool {
 }
 
 // Start subscribes to the ids of every query's channel from now on, without the events already logged, and reads them
-// in the background until ctx ends. A channel that cannot be subscribed keeps its state in every Take.
+// in the background until ctx ends. It subscribes again to a channel it cannot read yet or no longer (follow).
 func Start(ctx context.Context, queries []detection.Query, perMinute int, now func() time.Time) *Watcher {
 	qs := usableQueries(queries)
 	w := newWatcher(qs, perMinute, now)
+	w.start(ctx, qs)
+	return w
+}
+
+func (w *Watcher) start(ctx context.Context, qs []detection.Query) {
 	stop, err := windows.CreateEvent(nil, 1, 0, nil)
 	if !Supported() || err != nil {
 		for _, q := range qs {
@@ -53,17 +58,17 @@ func Start(ctx context.Context, queries []detection.Query, perMinute int, now fu
 			}
 			close(w.done)
 		}()
-		return w
-	}
-	var subs []*subscription
-	for _, q := range qs {
-		got, state := subscribeChannel(q, maxTerms)
-		w.setState(q.Channel, state)
-		subs = append(subs, got...)
+		return
 	}
 	var wg sync.WaitGroup
-	for _, s := range subs {
-		wg.Go(func() { s.run(w, stop) })
+	for _, q := range qs {
+		subscribe := func() (reader, detection.ChannelState) {
+			subs, state := subscribeChannel(q, maxTerms)
+			return func(w *Watcher) detection.ChannelState { return readChannel(w, stop, subs) }, state
+		}
+		read, state := subscribe()
+		w.setState(q.Channel, state)
+		wg.Go(func() { w.follow(ctx, q.Channel, subscribe, read, state) })
 	}
 	go func() {
 		<-ctx.Done()
@@ -72,7 +77,6 @@ func Start(ctx context.Context, queries []detection.Query, perMinute int, now fu
 		windows.CloseHandle(stop)
 		close(w.done)
 	}()
-	return w
 }
 
 // subscribeChannel subscribes to every XPath query of the channel's ids. If one of them fails, the others are closed
@@ -139,38 +143,60 @@ func (s *subscription) close() {
 	windows.CloseHandle(s.signal)
 }
 
-// run reads what arrived and waits for the subscription's signal until stop is set. A read that fails marks the
-// channel failed and ends the subscription.
-func (s *subscription) run(w *Watcher, stop windows.Handle) {
-	defer s.close()
+// readChannel reads what arrives at the channel's subscriptions until stop is set (ok) or a read fails, and closes them.
+// Windows sets the signal of a subscription whose channel is removed, and the read then says that the channel is missing.
+// The subscription stays dead when the channel comes back.
+func readChannel(w *Watcher, stop windows.Handle, subs []*subscription) detection.ChannelState {
 	handles := make([]uintptr, readBatch)
 	buf := make([]uint16, 8192)
-	for {
-		// Reset before reading: an event that arrives while reading sets the signal again. The subscription sets its
-		// signal only after a read has returned ERROR_NO_MORE_ITEMS, so the first read comes before the first wait.
-		windows.ResetEvent(s.signal)
-		if !s.drain(w, stop, handles, &buf) {
-			w.setState(s.channel, detection.ChannelFailed)
-			return
+	wait := []windows.Handle{stop}
+	for _, s := range subs {
+		defer s.close()
+		wait = append(wait, s.signal)
+	}
+	// A subscription sets its signal only after a read has returned ERROR_NO_MORE_ITEMS, so the first read comes before
+	// the first wait. Without a signal there is no second read: Windows refuses it.
+	for _, s := range subs {
+		if state := s.drain(w, stop, handles, &buf); state != detection.ChannelOK {
+			return state
 		}
-		got, err := windows.WaitForMultipleObjects([]windows.Handle{stop, s.signal}, false, windows.INFINITE)
-		if err != nil || got != windows.WAIT_OBJECT_0+1 {
-			return
+	}
+	for {
+		got, err := windows.WaitForMultipleObjects(wait, false, windows.INFINITE)
+		if err != nil {
+			return detection.ChannelFailed
+		}
+		if got == windows.WAIT_OBJECT_0 {
+			return detection.ChannelOK
+		}
+		for _, s := range subs {
+			if !isSet(s.signal) {
+				continue
+			}
+			if state := s.drain(w, stop, handles, &buf); state != detection.ChannelOK {
+				return state
+			}
 		}
 	}
 }
 
-func (s *subscription) drain(w *Watcher, stop windows.Handle, handles []uintptr, buf *[]uint16) bool {
-	for {
-		if got, _ := windows.WaitForSingleObject(stop, 0); got == windows.WAIT_OBJECT_0 {
-			return true
-		}
+func isSet(h windows.Handle) bool {
+	got, _ := windows.WaitForSingleObject(h, 0)
+	return got == windows.WAIT_OBJECT_0
+}
+
+func (s *subscription) drain(w *Watcher, stop windows.Handle, handles []uintptr, buf *[]uint16) detection.ChannelState {
+	windows.ResetEvent(s.signal) // before reading: an event that arrives while reading sets it again
+	for !isSet(stop) {
 		var n uint32
 		ok, _, err := evtNext.Call(s.handle, uintptr(len(handles)), uintptr(unsafe.Pointer(&handles[0])), 0, 0,
 			uintptr(unsafe.Pointer(&n)))
 		if ok == 0 {
 			var errno windows.Errno
-			return errors.As(err, &errno) && (errno == windows.ERROR_NO_MORE_ITEMS || errno == windows.ERROR_TIMEOUT)
+			if errors.As(err, &errno) && (errno == windows.ERROR_NO_MORE_ITEMS || errno == windows.ERROR_TIMEOUT) {
+				return detection.ChannelOK
+			}
+			return stateOf(err)
 		}
 		admitted := w.admit(int(n))
 		for i, h := range handles[:n] {
@@ -180,6 +206,7 @@ func (s *subscription) drain(w *Watcher, stop windows.Handle, handles []uintptr,
 			evtClose.Call(h)
 		}
 	}
+	return detection.ChannelOK
 }
 
 func (s *subscription) forward(w *Watcher, h uintptr, buf *[]uint16) {

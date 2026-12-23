@@ -63,6 +63,13 @@ Jeder andere Wert darf bis 96 KiB lang sein; das fasst die längste Befehlszeile
 Der Agentendienst liest Security nur mit den Rechten, die er als Dienst hat; Sysmon wird gelesen, wo es installiert
 ist.
 
+Ein Kanal kann erscheinen oder verschwinden, während der Agent läuft, weil ein Programm installiert, aktualisiert oder
+entfernt wird. Der Agent abonniert einen Kanal, der `missing` oder `failed` ist, jede Minute neu und liest, was ab dann
+protokolliert wird; ein Neustart ist nicht nötig
+([ADR-0266](../docs/adr/0266-the-agent-subscribes-again-to-a-channel-it-cannot-read.md)). Ereignisse zwischen dem Verlust
+eines Kanals und dem nächsten Versuch werden nicht gelesen. Einen Kanal, der `denied` ist, versucht er erst bei seinem
+nächsten Start wieder; erst dann bekommt sein Dienst auch neue Rechte.
+
 Regeln der Kategorie `ps_module` sehen die Aufrufe von Cmdlets an (4103). Windows protokolliert sie, wo die Richtlinie
 *Modulprotokollierung aktivieren* eingeschaltet ist, sonst nur wenige, etwa `Add-Type`. Es schreibt jeden Aufruf auch in
 das klassische Protokoll (800); ein Aufruf braucht also zwei Ereignisse des Budgets
@@ -74,7 +81,7 @@ Agent liest es wie das von Windows PowerShell, und die Regeln der Kategorien `ps
 
 - **Das Protokoll registrieren.** Das MSI-Paket von PowerShell 7 tut das, wenn man es nicht abwählt. Bei einem ZIP- oder
   MSIX-Paket `$PSHOME\RegisterManifest.ps1` als Administrator ausführen. Sonst ist das Protokoll `missing`, obwohl
-  PowerShell 7 läuft. Der Agent sucht das Protokoll bei seinem Start: ihn danach neu starten.
+  PowerShell 7 läuft. Der Agent liest das Protokoll innert einer Minute, nachdem es registriert ist.
 - **Die Richtlinien einschalten.** PowerShell 7 hat eigene, *Turn on PowerShell Script Block Logging* und *Turn on Module
   Logging* unter *PowerShell Core*. Die von Windows PowerShell gelten für sie nur, wo die eigenen das sagen (*Use Windows
   PowerShell Policy setting*). `$PSHOME\InstallPSCorePolicyDefinitions.ps1` installiert die Vorlagen. Ohne die Richtlinien

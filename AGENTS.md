@@ -122,7 +122,9 @@ python3 tools/check_neutral.py --text <file>                         # commit me
   handed to `systemd-run` must not hold `${` or `$$`: systemd expands them.
 - Platform code lives in `*_windows.go` with a `*_linux.go` or `*_other.go` counterpart. File locking and the service
   manager only show on Windows. Build the test binary there with `GOOS=windows go test -c ./internal/<package>` and run
-  it on a Windows machine from the package folder.
+  it on a Windows machine from the package folder. The tests of `internal/winevents` that add a channel to the event log
+  run only as administrator with `VORDR_TEST_CHANNELS=1`
+  ([ADR-0266](docs/adr/0266-the-agent-subscribes-again-to-a-channel-it-cannot-read.md)).
 
 ## Language and names
 
