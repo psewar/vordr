@@ -41,6 +41,7 @@ func Supported() bool {
 func Start(ctx context.Context, queries []detection.Query, perMinute int, now func() time.Time) *Watcher {
 	qs := usableQueries(queries)
 	w := newWatcher(qs, perMinute, now)
+	w.verify = newVerifier()
 	w.start(ctx, qs)
 	return w
 }

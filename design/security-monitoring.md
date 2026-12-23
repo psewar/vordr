@@ -47,6 +47,9 @@ and sends one event with the whole text, so that the rules see all of it
 - With it come the SHA-256 of the whole script and the SID it ran as
   ([ADR-0260](../docs/adr/0260-a-powershell-script-is-known-by-its-whole-text.md)). A script the agent did not read
   completely goes without; the parts it read one after the other stay together.
+- When Microsoft signed the script in its own text, `signer` says so
+  ([ADR-0268](../docs/adr/0268-a-powershell-script-microsoft-signed-is-known-by-its-signature.md)). Windows checks the text as
+  logged; the agent opens no connection for it. A module signed by a catalog, as most that come with Windows, has no signer.
 - With 8 MiB of script text waiting, further scripts count as dropped. Other events still come.
 - To a hub that did not announce `script_text`, the text goes in overlapping pieces of at most 4096 bytes.
 
@@ -118,13 +121,24 @@ PowerShell script the file (`Path`) and the SID (`UserID`). It splits a rule's m
 ([ADR-0259](../docs/adr/0259-a-match-says-what-ran-and-one-exact-call-can-be-known.md)):
 
 - with an `id`: one exact process start or one exact script. A client may mark it as known with a reason (`known_call`,
-  roles operate and admin). The mark covers this rule and host, and of a start its program, command line, parent process
-  and user, of a script its whole text, file and user; nothing else. It ends when the call did not happen for
-  `keep_days`.
+  roles operate and admin). Of a start the mark covers the program, command line, parent process and user, of a script the
+  whole text, file and user; nothing else.
 - without: the rest, such as other events, starts with a value beyond 4092 bytes, which may be cut (ADR-0262), or scripts
   from an agent before ADR-0260.
 
-At most 100 calls with an `id` per host, 50 of them known; beyond that the oldest open ones count with the rest.
+A mark holds on every host, for the rules the call had matched when it was set
+([ADR-0267](../docs/adr/0267-a-known-call-is-known-on-every-host-and-for-every-rule-it-had-matched.md)):
+
+- A rule that matches the call only later shows it as open again.
+- Taking the mark back ends it on every host. It also ends when no host ran the call for `keep_days`.
+- Random file names in `Temp` folders, GUIDs in the path of a script and the name of the computer account are left out of the
+  `id`, so that the same thing is one call. The views show them as logged.
+- The marks are in `<state_dir>/detection-known.json`, at most 500.
+
+A script with `signer` is known without a mark, under every rule: `known` then has `by` `hub`.
+
+At most 100 calls with an `id` per host, 50 of them known. Beyond that the oldest known ones are only counted, and the oldest
+open ones count with the rest.
 
 ### 2.3 Views
 
@@ -189,7 +203,7 @@ did not name.
 
 | Feature | When | Ceiling |
 |---|---|---|
-| live detection | always, while enabled | the budget per minute, 1000 buffered events with 8 MiB of script text and 4 MiB of other long values, one message of 2 MiB every 30 s |
+| live detection | always, while enabled | the budget per minute, 1000 buffered events with 8 MiB of script text, signed scripts twice until they are checked, and 4 MiB of other long values, one message of 2 MiB and 50 signatures every 30 s |
 | webshell scan | by button | CPU cap, `max_minutes`, only new and changed files after the first run |
 | event log review | by button | CPU cap, `max_minutes`, only the hours asked for |
 | traces | by button | CPU cap, `max_minutes`, `min_free_mb` before it starts |

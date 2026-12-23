@@ -105,6 +105,7 @@ func (w *Watcher) release(i int) {
 	if b.first == 1 && b.next > b.total {
 		sum := sha256.Sum256([]byte(raw))
 		ev.Script, ev.User = hex.EncodeToString(sum[:]), b.user
+		w.askSigner(ev.Script, raw)
 	}
 	w.events = append(w.events, ev)
 }

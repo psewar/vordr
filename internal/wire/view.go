@@ -134,9 +134,14 @@ type DetectionMatchView struct {
 
 // DetectionCallView is a part of a rule's matches: with an ID, one exact process start - program, command line, parent
 // process and user - or one exact PowerShell script - its whole text, file and user (ADR-0260) -, which known_call can
-// mark as known; without, everything else. Whatever is not Known asks for a person.
+// mark as known; without, everything else. The same call has the same ID on every host (ADR-0267). Whatever is not Known
+// asks for a person.
+//
+// Signer is a detection.Signer... code when the script carries the valid signature of that publisher; the hub then calls it
+// Known without a mark (ADR-0268).
 type DetectionCallView struct {
 	ID     string              `json:"id,omitempty"`
+	Signer string              `json:"signer,omitempty"`
 	Known  *DetectionKnownView `json:"known,omitempty"`
 	Count  int                 `json:"count"`
 	First  time.Time           `json:"first"`
@@ -144,7 +149,7 @@ type DetectionCallView struct {
 	Fields map[string]string   `json:"fields,omitempty"`
 }
 
-// DetectionKnownView: who marked a call as known, when and why.
+// DetectionKnownView: who marked a call as known, when and why. By is "hub" where the hub itself knows it (Signer).
 type DetectionKnownView struct {
 	By     string    `json:"by"`
 	At     time.Time `json:"at"`
@@ -152,7 +157,7 @@ type DetectionKnownView struct {
 }
 
 // MaxDetectionMatches bounds DetectionView.Matches. MaxDetectionCalls bounds the calls with an ID of one host over all
-// its rules, MaxDetectionKnown those marked as known: a snapshot of all hosts must stay within MaxMessage.
+// its rules, MaxDetectionKnown the known ones among them: a snapshot of all hosts must stay within MaxMessage.
 const (
 	MaxDetectionMatches = 100
 	MaxDetectionCalls   = 100
