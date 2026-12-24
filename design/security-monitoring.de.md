@@ -132,9 +132,11 @@ Benutzer, von einem PowerShell-Skript die Datei (`Path`) und die SID (`UserID`).
   markieren (`known_call`, Rollen operate und admin). Die Markierung gilt bei einem Start für Programm, Befehlszeile,
   Elternprozess und Benutzer, bei einem Skript für den ganzen Text, die Datei und den Benutzer, sonst für nichts.
 - ohne `id`: der Rest, etwa andere Ereignisse, Starts mit einem Wert von mehr als 4092 Bytes, der gekürzt sein kann
-  (ADR-0262), oder Skripte von einem Agenten vor ADR-0260.
+  (ADR-0262), oder Skripte von einem Agenten vor ADR-0260. Auch ihn darf ein Client markieren, und zwar für so viele Treffer, wie
+  die Person gesehen hat: Der nächste öffnet ihn wieder
+  ([ADR-0270](../docs/adr/0270-matches-nobody-can-tell-apart-are-known-until-another-one-comes.md)).
 
-Eine Markierung gilt auf jedem Host, und zwar für die Regeln, die der Aufruf ausgelöst hatte, als sie gesetzt wurde
+Die Markierung eines Aufrufs mit `id` gilt auf jedem Host, und zwar für die Regeln, die der Aufruf ausgelöst hatte, als sie gesetzt wurde
 ([ADR-0267](../docs/adr/0267-a-known-call-is-known-on-every-host-and-for-every-rule-it-had-matched.md)):
 
 - Eine Regel, die erst später auf den Aufruf passt, zeigt ihn wieder als offen.

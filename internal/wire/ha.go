@@ -26,8 +26,8 @@ import (
 //	hub -> ha  approve_host_result {request_id, code}      ok = the waiting host is approved
 //	ha  -> hub hold_release    {request_id, node, to}      only to a hub whose status named FeatureHoldRelease
 //	hub -> ha  hold_release_result {request_id, code}      ok = the release in another branch is held
-//	ha  -> hub known_call      {request_id, node, rule, call, known, reason}  only to a hub whose status named
-//	                                                      FeatureKnownCall
+//	ha  -> hub known_call      {request_id, node, rule, call, known, reason, count}  only to a hub whose status named
+//	                                                      FeatureKnownCall; without a call FeatureKnownRest
 //	hub -> ha  known_call_result {request_id, code}        ok = the call is marked as known, or no longer
 //	ha  -> hub findings        {request_id, node, findings}  only to a hub whose status named FeatureFindings
 //	hub -> ha  findings_result {request_id, code}          ok = the hub keeps the list and checks it
@@ -83,6 +83,10 @@ const FeatureHoldRelease = "hold_release"
 // (ADR-0259). Named while the hub evaluates rules and the client is approved with role operate or admin; a client sends
 // known_call only while its last status named it.
 const FeatureKnownCall = "known_call"
+
+// FeatureKnownRest, in the status the hub sends a client: known_call without a call marks the rest of a rule's matches,
+// which nobody can tell apart, as known until another one comes (ADR-0270). Named with FeatureKnownCall.
+const FeatureKnownRest = "known_rest"
 
 // FeatureFindings, in the status the hub sends a client: the hub takes the findings list of a host (ADR-0216). Named
 // to every client while the hub keeps security inventories; the role is decided per list, as for agent_download: a
@@ -246,6 +250,9 @@ type HoldReleaseResult struct {
 // back (ADR-0259, ADR-0260). Rule and Call are as the host's view names them (DetectionMatchView.Rule,
 // DetectionCallView.ID), where the person saw it: the mark holds on every host, for every rule the call has matched so far
 // (ADR-0267). Reason is required with Known and empty without.
+//
+// An empty Call means the rule's call without ID on this host: known until another match is counted in it (ADR-0270). To
+// mark it, Count is its DetectionCallView.Count as the person saw it; the hub answers call_changed when it has another.
 type KnownCall struct {
 	T         string `json:"t"`
 	RequestID string `json:"request_id"`
@@ -254,6 +261,7 @@ type KnownCall struct {
 	Call      string `json:"call"`
 	Known     bool   `json:"known"`
 	Reason    string `json:"reason,omitempty"`
+	Count     int    `json:"count,omitempty"`
 }
 
 // KnownCallResult answers KnownCall with a code: ok, or why the hub did not change the mark.

@@ -134,8 +134,8 @@ type DetectionMatchView struct {
 
 // DetectionCallView is a part of a rule's matches: with an ID, one exact process start - program, command line, parent
 // process and user - or one exact PowerShell script - its whole text, file and user (ADR-0260) -, which known_call can
-// mark as known; without, everything else. The same call has the same ID on every host (ADR-0267). Whatever is not Known
-// asks for a person.
+// mark as known; without, everything else, which it can mark until another one comes (ADR-0270). The same call has the same
+// ID on every host (ADR-0267). Whatever is not Known asks for a person.
 //
 // Signer is a detection.Signer... code when the script carries the valid signature of that publisher; the hub then calls it
 // Known without a mark (ADR-0268).
