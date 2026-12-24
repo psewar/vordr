@@ -21,7 +21,8 @@ import (
 
 // Telling a rule's matches apart by what ran (ADR-0259, ADR-0260): exact process starts and exact PowerShell scripts that
 // a person can mark as known, and the rest. A mark holds on every host, for the rules the call had matched when it was set
-// (ADR-0267). A script that carries the signature of its publisher needs no mark (ADR-0268).
+// (ADR-0267). A script that carries the signature of its publisher needs no mark (ADR-0268). What nobody can tell apart is known
+// only until more of it comes (ADR-0270).
 
 // callMark is a call that a person marked as known. It ends when no host ran the call for keep_days: then the call is
 // reported again when it returns.
@@ -48,6 +49,8 @@ const (
 	AdminUnknownCall AdminCode = "unknown_call"
 	// AdminTooManyKnown: the hub has maxCallMarks known calls.
 	AdminTooManyKnown AdminCode = "too_many_known"
+	// AdminCallChanged: more matches came to the rest than the person saw.
+	AdminCallChanged AdminCode = "call_changed"
 )
 
 // processFields are the fields of a process start under the names of its event log: what tells one start from another,
@@ -125,7 +128,8 @@ func callOf(r *sigma.Rule, ev detection.Event) wire.DetectionCallView {
 	return c
 }
 
-// addCall counts c in calls: with the call it is the same as, or as a new one.
+// addCall counts c in calls: with the call it is the same as, or as a new one. The rest is open again with it, since nobody
+// has seen c (ADR-0270).
 func addCall(calls []wire.DetectionCallView, c wire.DetectionCallView) []wire.DetectionCallView {
 	i := slices.IndexFunc(calls, func(o wire.DetectionCallView) bool { return o.ID == c.ID })
 	if i < 0 {
@@ -133,6 +137,7 @@ func addCall(calls []wire.DetectionCallView, c wire.DetectionCallView) []wire.De
 	}
 	o := &calls[i]
 	o.Count += c.Count
+	o.Known = nil
 	if c.Signer != "" { // the id holds the whole text: what was signed once is signed
 		o.Signer = c.Signer
 	}
@@ -155,7 +160,7 @@ func splitOldMatch(m *wire.DetectionMatchView) {
 // knownAs says why a call of a rule is known, nil for an open one. The caller holds d.mu.
 func (d *Detection) knownAs(rule string, c wire.DetectionCallView) *wire.DetectionKnownView {
 	if c.ID == "" {
-		return nil
+		return c.Known
 	}
 	if m := d.marks[c.ID]; m != nil && slices.Contains(m.Rules, rule) && d.now().Sub(m.Seen) <= d.keep() {
 		known := m.Known
@@ -235,11 +240,11 @@ func (d *Detection) loadMarks() error {
 			m := &h.View.Matches[i]
 			for j := range m.Calls {
 				c := &m.Calls[j]
-				if c.Known != nil && c.ID != "" {
-					d.setMark(c.ID, []string{m.Rule}, *c.Known, c.Last)
-					found = true
+				if c.ID == "" || c.Known == nil {
+					continue // the rest keeps its own mark (ADR-0270)
 				}
-				c.Known = nil
+				d.setMark(c.ID, []string{m.Rule}, *c.Known, c.Last)
+				c.Known, found = nil, true
 			}
 		}
 	}
@@ -328,10 +333,64 @@ func (d *Detection) MarkCall(node, rule, call string, known *wire.DetectionKnown
 	return AdminOK, rules
 }
 
+// MarkRest marks the matches of a rule on one host that nobody can tell apart, its call without id, as known until another
+// one comes; with known nil it takes the mark back. count is how many the person saw: what came since stays open.
+func (d *Detection) MarkRest(node, rule string, count int, known *wire.DetectionKnownView) AdminCode {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	h := d.hosts[node]
+	if h == nil {
+		return AdminUnknownCall
+	}
+	rest := restOf(h, rule)
+	switch {
+	case rest == nil || d.now().Sub(rest.Last) > d.keep():
+		return AdminUnknownCall
+	case (rest.Known != nil) == (known != nil):
+		return AdminAlready
+	case known != nil && rest.Count != count:
+		return AdminCallChanged
+	}
+	old := rest.Known
+	rest.Known = known
+	if err := saveList(d.file(node), h); err != nil {
+		rest.Known = old
+		d.log.Printf("detection: %v", err)
+		return AdminStoreFailed
+	}
+	return AdminOK
+}
+
+// restOf is the call without id of a rule, nil where the host has none.
+func restOf(h *hostDetection, rule string) *wire.DetectionCallView {
+	for i := range h.View.Matches {
+		m := &h.View.Matches[i]
+		if j := slices.IndexFunc(m.Calls, func(c wire.DetectionCallView) bool { return c.ID == "" }); m.Rule == rule && j >= 0 {
+			return &m.Calls[j]
+		}
+	}
+	return nil
+}
+
 func hasCall(h *hostDetection, rule, call string) bool {
 	return slices.ContainsFunc(h.View.Matches, func(m wire.DetectionMatchView) bool {
 		return m.Rule == rule && slices.ContainsFunc(m.Calls, func(c wire.DetectionCallView) bool { return c.ID == call })
 	})
+}
+
+// validKnownCall says whether k has the form of its kind: a reason to mark and none to take back, and a count only to mark
+// the rest, where it is required. A client from before ADR-0270 sends no count, so an empty call of its own is refused.
+func validKnownCall(k wire.KnownCall) bool {
+	if k.Rule == "" || nameText(k.Rule) != "" || nameText(k.Call) != "" {
+		return false
+	}
+	if !k.Known {
+		return k.Reason == "" && k.Count == 0
+	}
+	if k.Call == "" {
+		return protocol.ValidReason(k.Reason) && k.Count > 0
+	}
+	return protocol.ValidReason(k.Reason) && k.Count == 0
 }
 
 // haKnownCall answers known_call. As for hold_release, the client's approval comes first, then its role and the form.
@@ -351,7 +410,7 @@ func (s *Server) haKnownCall(sess *haSession, k wire.KnownCall) wire.KnownCallRe
 	case !RoleAllowsKnownCall(client.Role):
 		fields["role"] = EffectiveRole(client.Role)
 		return refused(AdminRoleForbids)
-	case k.Rule == "" || k.Call == "" || nameText(k.Rule) != "" || nameText(k.Call) != "" || k.Known && !protocol.ValidReason(k.Reason) || !k.Known && k.Reason != "":
+	case !validKnownCall(k):
 		return refused(AdminBadRequest)
 	}
 	fields["rule"], fields["call"], fields["known"] = k.Rule, k.Call, k.Known
@@ -360,7 +419,16 @@ func (s *Server) haKnownCall(sess *haSession, k wire.KnownCall) wire.KnownCallRe
 		fields["reason"] = k.Reason
 		known = &wire.DetectionKnownView{By: ByHA(sess.name), At: s.Now(), Reason: k.Reason}
 	}
-	code, rules := s.Detection.MarkCall(k.Node, k.Rule, k.Call, known)
+	var code AdminCode
+	rules := []string{k.Rule}
+	if k.Call == "" {
+		if k.Known {
+			fields["count"] = k.Count
+		}
+		code = s.Detection.MarkRest(k.Node, k.Rule, k.Count, known)
+	} else {
+		code, rules = s.Detection.MarkCall(k.Node, k.Rule, k.Call, known)
+	}
 	if code != AdminOK {
 		return refused(code)
 	}

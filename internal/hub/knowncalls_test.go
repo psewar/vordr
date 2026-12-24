@@ -770,6 +770,112 @@ func TestAnOldMatchIsOpen(t *testing.T) {
 	}
 }
 
+// nameless is a start whose command line may be cut, so nobody can tell it from others like it.
+func nameless(at time.Time, what string) detection.Event {
+	return startEvent(at, "whoami "+what+strings.Repeat("x", detection.MaxFieldLen), `C:\p.exe`)
+}
+
+// The rest is known for what the person saw, and open again with the next match, also one that is late.
+func TestTheRestIsKnownUntilMoreOfItComes(t *testing.T) {
+	f, dir := detectionFixture(t)
+	d := f.srv.Detection
+	take(t, d, nameless(f.now, "1"), nameless(f.now, "2"), startEvent(f.now, "whoami", `C:\p.exe`))
+	onHost(t, d, "db", nameless(f.now, "1"), nameless(f.now, "2"))
+	rest := func(d *Detection, node string) wire.DetectionCallView {
+		t.Helper()
+		v := d.View(node)
+		i := slices.IndexFunc(v.Matches[0].Calls, func(c wire.DetectionCallView) bool { return c.ID == "" })
+		if i < 0 {
+			t.Fatalf("no rest in %+v", v.Matches[0].Calls)
+		}
+		return v.Matches[0].Calls[i]
+	}
+	if code := d.MarkRest("web", whoamiID, 1, known(f.now)); code != AdminCallChanged || rest(d, "web").Known != nil {
+		t.Fatalf("a match nobody saw: %s", code)
+	}
+	if code := d.MarkRest("web", whoamiID, 2, known(f.now)); code != AdminOK {
+		t.Fatal(code)
+	}
+	if k := rest(d, "web").Known; k == nil || k.Reason != "monitoring" || rest(d, "db").Known != nil || len(d.marks) != 0 {
+		t.Fatalf("known %+v, on the other host %+v, marks %d", k, rest(d, "db").Known, len(d.marks))
+	}
+	for _, c := range callsOf(t, d) {
+		if c.ID != "" && c.Known != nil {
+			t.Fatalf("the mark of the rest covers %+v", c)
+		}
+	}
+	// A call that is told apart leaves the rest alone, and so does a restart of the hub.
+	take(t, d, startEvent(f.now.Add(time.Minute), "whoami", `C:\p.exe`))
+	again, err := NewDetection(dir, d.cfg, func() time.Time { return f.now }, log.New(io.Discard, "", 0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rest(again, "web").Known == nil {
+		t.Fatal("the mark is gone after a restart")
+	}
+	seen := rest(again, "web")
+	if m := take(t, again, nameless(f.now.Add(-time.Hour), "3")); m[0].Known != 0 {
+		t.Fatalf("matches %+v", m)
+	}
+	if c := rest(again, "web"); c.Known != nil || c.Count != 3 || seen.Known == nil {
+		t.Fatalf("after another match %+v, in the view from before %+v", c, seen)
+	}
+}
+
+// Taking the mark back opens the rest; what does not fit is refused and changes nothing.
+func TestTheMarkOfTheRestIsTakenBack(t *testing.T) {
+	f, _ := detectionFixture(t)
+	d := f.srv.Detection
+	take(t, d, nameless(f.now, "1"))
+	want := func(what string, got, want AdminCode, marked bool) {
+		t.Helper()
+		if got != want || (callsOf(t, d)[0].Known != nil) != marked {
+			t.Fatalf("%s: %s, want %s, known %+v", what, got, want, callsOf(t, d)[0].Known)
+		}
+	}
+	want("not marked", d.MarkRest("web", whoamiID, 0, nil), AdminAlready, false)
+	want("another host", d.MarkRest("db", whoamiID, 1, known(f.now)), AdminUnknownCall, false)
+	want("another rule", d.MarkRest("web", "nope", 1, known(f.now)), AdminUnknownCall, false)
+	want("mark", d.MarkRest("web", whoamiID, 1, known(f.now)), AdminOK, true)
+	want("twice", d.MarkRest("web", whoamiID, 1, known(f.now)), AdminAlready, true)
+
+	good := d.dir
+	d.dir = filepath.Join(d.cfg.Rules, "none.yml") // a file
+	if err := os.WriteFile(d.dir, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	want("back, not saved", d.MarkRest("web", whoamiID, 0, nil), AdminStoreFailed, true)
+	d.dir = good
+	want("back", d.MarkRest("web", whoamiID, 0, nil), AdminOK, false)
+
+	take(t, d, startEvent(f.now, "whoami", `C:\p.exe`))
+	f.now = f.now.AddDate(0, 0, 31)
+	if code := d.MarkRest("web", whoamiID, 1, known(f.now)); code != AdminUnknownCall {
+		t.Fatalf("after keep_days: %s", code)
+	}
+}
+
+// An open call that loses its id counts with the rest, which is then open again.
+func TestACallWithoutRoomOpensTheRest(t *testing.T) {
+	f, _ := detectionFixture(t)
+	d := f.srv.Detection
+	take(t, d, nameless(f.now, "1"))
+	if code := d.MarkRest("web", whoamiID, 1, known(f.now)); code != AdminOK {
+		t.Fatal(code)
+	}
+	for i := range wire.MaxDetectionCalls + 1 {
+		c := callsOf(t, d)
+		if k := c[len(c)-1]; k.ID != "" || k.Known == nil {
+			t.Fatalf("after %d calls the rest is %+v", i, k)
+		}
+		take(t, d, startEvent(f.now.Add(time.Duration(i+1)*time.Second), fmt.Sprint("whoami ", i), `C:\p.exe`))
+	}
+	c := callsOf(t, d)
+	if i := slices.IndexFunc(c, func(c wire.DetectionCallView) bool { return c.ID == "" }); i < 0 || c[i].Known != nil || c[i].Count != 2 {
+		t.Fatalf("calls %+v", c)
+	}
+}
+
 func TestKnownCallThroughTheHub(t *testing.T) {
 	f, ts := liveServer(t)
 	cfg := DetectionConfig{Rules: rulesDir(t)}
@@ -803,7 +909,10 @@ func TestKnownCallThroughTheHub(t *testing.T) {
 	}{
 		"no reason":            {func(k *wire.KnownCall) { k.Reason = " " }, AdminBadRequest},
 		"reason without known": {func(k *wire.KnownCall) { k.Known = false }, AdminBadRequest},
-		"no call":              {func(k *wire.KnownCall) { k.Call = "" }, AdminBadRequest},
+		"no call and no count": {func(k *wire.KnownCall) { k.Call = "" }, AdminBadRequest},
+		"a call and a count":   {func(k *wire.KnownCall) { k.Count = 1 }, AdminBadRequest},
+		"back with a count":    {func(k *wire.KnownCall) { k.Known, k.Reason, k.Count = false, "", 1 }, AdminBadRequest},
+		"no rest":              {func(k *wire.KnownCall) { k.Call, k.Count = "", 1 }, AdminUnknownCall},
 		"unknown call":         {func(k *wire.KnownCall) { k.Call = "nope" }, AdminUnknownCall},
 		"another rule":         {func(k *wire.KnownCall) { k.Rule = "nope" }, AdminUnknownCall},
 		"not marked":           {func(k *wire.KnownCall) { k.Known, k.Reason = false, "" }, AdminAlready},
@@ -829,5 +938,30 @@ func TestKnownCallThroughTheHub(t *testing.T) {
 	}
 	if code := ask(operator, wire.KnownCall{Rule: whoamiID, Call: id}); code != string(AdminOK) || callsOf(t, d)[0].Known != nil {
 		t.Fatalf("take back: %s", code)
+	}
+
+	// The rest, which has no id: known for as many as the person saw.
+	take(t, d, nameless(f.now, "1"))
+	rest := wire.KnownCall{Rule: whoamiID, Count: 2, Known: true, Reason: "seen"}
+	if code := ask(operator, rest); code != string(AdminCallChanged) {
+		t.Fatalf("another count: %s", code)
+	}
+	rest.Count = 1
+	if code := ask(operator, rest); code != string(AdminOK) {
+		t.Fatal(code)
+	}
+	open := func() (n int) {
+		for _, c := range callsOf(t, d) {
+			if c.Known == nil {
+				n++
+			}
+		}
+		return n
+	}
+	if e := eventsOf(t, f, "known_call", "web"); open() != 1 || len(e) != 3 || fmt.Sprintf("%v %v %v", e[2]["count"], e[2]["reason"], e[2]["rules"]) != "1 seen ["+whoamiID+"]" {
+		t.Fatalf("open %d, events %v", open(), e)
+	}
+	if code := ask(operator, wire.KnownCall{Rule: whoamiID}); code != string(AdminOK) || open() != 2 {
+		t.Fatalf("take back the rest: %s, open %d", code, open())
 	}
 }

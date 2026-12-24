@@ -303,4 +303,5 @@ Generated from the files by `python3 docs/adr/check_index.py --write`. `build.sh
 | [0267](0267-a-known-call-is-known-on-every-host-and-for-every-rule-it-had-matched.md) | A known call is known on every host and for every rule it had matched | accepted | 2026-12-23 |
 | [0268](0268-a-powershell-script-microsoft-signed-is-known-by-its-signature.md) | A PowerShell script Microsoft signed is known by its signature | accepted | 2026-12-23 |
 | [0269](0269-the-signature-of-a-script-powershell-7-read-without-a-mark-counts.md) | The signature of a script that PowerShell 7 read without a mark counts | accepted | 2026-12-24 |
+| [0270](0270-matches-nobody-can-tell-apart-are-known-until-another-one-comes.md) | Matches nobody can tell apart are known until another one comes | accepted | 2026-12-24 |
 <!-- adr-index:end -->

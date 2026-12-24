@@ -124,9 +124,10 @@ PowerShell script the file (`Path`) and the SID (`UserID`). It splits a rule's m
   roles operate and admin). Of a start the mark covers the program, command line, parent process and user, of a script the
   whole text, file and user; nothing else.
 - without: the rest, such as other events, starts with a value beyond 4092 bytes, which may be cut (ADR-0262), or scripts
-  from an agent before ADR-0260.
+  from an agent before ADR-0260. A client may mark it too, for as many matches as the person saw: the next one opens it again
+  ([ADR-0270](../docs/adr/0270-matches-nobody-can-tell-apart-are-known-until-another-one-comes.md)).
 
-A mark holds on every host, for the rules the call had matched when it was set
+A mark on a call with an `id` holds on every host, for the rules the call had matched when it was set
 ([ADR-0267](../docs/adr/0267-a-known-call-is-known-on-every-host-and-for-every-rule-it-had-matched.md)):
 
 - A rule that matches the call only later shows it as open again.
