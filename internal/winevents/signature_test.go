@@ -43,6 +43,7 @@ func TestASignedScriptNamesItsSigner(t *testing.T) {
 	}
 	for what, file := range map[string]string{
 		"UTF-8": signedScript, "UTF-8 with a mark": "\ufeff" + signedScript, "UTF-16": string(utf16File),
+		"UTF-8 signed as ANSI": strings.Replace(signedScript, "\u00e4", "\u00c3\u00a4", 1),
 	} {
 		for _, size := range []int{1, 7, len(signedScript)} {
 			asked := 0
@@ -53,6 +54,20 @@ func TestASignedScriptNamesItsSigner(t *testing.T) {
 				t.Errorf("%s in parts of %d: signers %q", what, size, got)
 			}
 		}
+	}
+}
+
+// Every character has a reading of its own, so no other text passes for the signed one.
+func TestReadAsANSI(t *testing.T) {
+	if got := string(readAsANSI("a\r\n\u2014\u00b2\u201d")); got != "a\r\n\u00e2\u20ac\u201d\u00c2\u00b2\u00e2\u20ac\u009d" {
+		t.Errorf("read as %q", got)
+	}
+	seen := map[string]bool{}
+	for b := range 256 {
+		seen[string(readAsANSI(string([]byte{byte(b)})))] = true
+	}
+	if len(ansiControls) != 32 || len(seen) != 256 {
+		t.Errorf("%d characters for 0x80 to 0x9F, %d readings of 256 bytes", len(ansiControls), len(seen))
 	}
 }
 
@@ -127,7 +142,7 @@ func TestAScriptIsCheckedOnce(t *testing.T) {
 			t.Fatalf("asked %d times, want %d", asked, times)
 		}
 	}
-	const encodings = 3
+	const encodings = 4
 	other := "Remove-Thing\r\n" + signedScript
 	run(signedScript, detection.SignerMicrosoft, 1)
 	run(other, "", encodings)

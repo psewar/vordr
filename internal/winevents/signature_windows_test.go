@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/psewar/vordr/internal/detection"
 )
@@ -49,6 +50,25 @@ func TestWindowsChecksTheSignature(t *testing.T) {
 		if got := verifySignature(content); got != "" {
 			t.Errorf("%s: signer %q", what, got)
 		}
+	}
+}
+
+// PowerShell 7 reads a file without a mark as UTF-8, Windows signs it as ANSI. The module holds characters beyond ASCII.
+func TestAScriptPowerShell7ReadHasItsSigner(t *testing.T) {
+	file := filepath.Join(filepath.Dir(filepath.Dir(signedModule(t))), "Microsoft.PowerShell.Archive", "Microsoft.PowerShell.Archive.psm1")
+	content, err := os.ReadFile(file)
+	if err != nil {
+		t.Skip(err)
+	}
+	text := string(content)
+	if !utf8.ValidString(text) || strings.HasPrefix(text, "\ufeff") || !strings.ContainsFunc(text, func(r rune) bool { return r > 0x7F }) {
+		t.Skip("this version of the module is saved in another way")
+	}
+	if got := signerOf(text, verifySignature); got != detection.SignerMicrosoft {
+		t.Errorf("signer %q", got)
+	}
+	if got := signerOf(strings.Replace(text, "\u00b2", "\u00b3", 1), verifySignature); got != "" {
+		t.Errorf("another character: signer %q", got)
 	}
 }
 

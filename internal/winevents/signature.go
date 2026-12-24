@@ -94,12 +94,31 @@ func signerOf(text string, verify verifier) string {
 		func(s string) []byte { return []byte(s) },
 		func(s string) []byte { return append([]byte{0xEF, 0xBB, 0xBF}, s...) },
 		utf16WithMark,
+		readAsANSI,
 	} {
 		if signer := verify(encode(text)); signer != "" {
 			return signer
 		}
 	}
 	return ""
+}
+
+// ansiControls are the characters of the Windows code page 1252 for the bytes 0x80 to 0x9F; from 0xA0 on it is Latin-1.
+var ansiControls = []rune("€\u0081‚ƒ„…†‡ˆ‰Š‹Œ\u008dŽ\u008f\u0090‘’“”•–—˜™š›œ\u009džŸ")
+
+// readAsANSI is for a file in UTF-8 without a mark: Windows reads it in the ANSI code page when it is signed, and so the
+// signature covers "Ã¤" where PowerShell 7 ran and logged "ä". Each text has one such reading and no other text shares it,
+// so what is signed is still the file that holds exactly this text.
+func readAsANSI(s string) []byte {
+	out := make([]rune, 0, len(s))
+	for _, b := range []byte(s) {
+		if b >= 0x80 && b < 0xA0 {
+			out = append(out, ansiControls[b-0x80])
+		} else {
+			out = append(out, rune(b))
+		}
+	}
+	return []byte(string(out))
 }
 
 func utf16WithMark(s string) []byte {
