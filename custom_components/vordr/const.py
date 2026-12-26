@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Final
 
 DOMAIN: Final = "vordr"
-VERSION: Final = "0.65.0"  # keep in step with manifest.json
+VERSION: Final = "0.66.0"  # keep in step with manifest.json
 
 CONF_URL: Final = "url"
 CONF_NAME: Final = "name"
@@ -85,6 +85,10 @@ CODES: Final = (
     "failed_target_tls",  # proxy instance: the appliance's certificate does not match
     "failed_target_hostkey",  # proxy instance over SSH: the appliance does not offer the pinned host key
     "failed_config_backup",  # proxy instance: the configuration backup failed
+    "device_format_unknown",  # proxy instance on its device: a file of the device has an unknown form (ADR-0271)
+    "device_check_stale",  # proxy instance on its device: the device's own update check has stopped (ADR-0271)
+    "raid_degraded",  # proxy instance on its device: a data array misses a member (ADR-0271)
+    "disk_warning",  # proxy instance on its device: the device judges a disk not normal (ADR-0271)
     "failed_backup",  # the backup right before the install did not come about; nothing was installed
     "failed_tool",  # investigate job: the tool failed or wrote nothing readable (ADR-0252)
     "timeout",

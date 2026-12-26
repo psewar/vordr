@@ -26,6 +26,10 @@ const (
 	FactConfigBackupSH = "config_backup_sha256"
 )
 
+// DeviceHealth is the Report.Source with the state of an appliance itself, where its driver reads it (disks, arrays,
+// its own update check; ADR-0271): up_to_date, or check_failed with the most urgent finding's code.
+const DeviceHealth = "device-health"
+
 // Winget is the Report.Source of winget on Windows: its pending updates are what an install of scope programs takes
 // (ADR-0227).
 const Winget = "winget"

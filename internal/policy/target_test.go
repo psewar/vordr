@@ -107,3 +107,117 @@ func TestTargetRules(t *testing.T) {
 		t.Fatalf("http health check of the appliance: %v", issues)
 	}
 }
+
+// An instance that reads its appliance from the device's own files (ADR-0271): a root folder instead of address,
+// credentials and certificate, report only, and only the device's volumes.
+func TestFileTargetRules(t *testing.T) {
+	root := t.TempDir()
+	base := "node: nas\ntarget:\n  driver: synology-dsm-files\n  root: " + root + "\n"
+	cfg, issues := Parse([]byte(base))
+	if len(issues) > 0 {
+		t.Fatalf("valid instance: %v", issues)
+	}
+	if cfg.ConfigBackup != nil || cfg.Target.StaleHours != 72 || cfg.Packages.InventoryOn() || !cfg.Target.FromFiles() {
+		t.Fatalf("defaults: backup %+v, stale_hours %d, inventory %v", cfg.ConfigBackup, cfg.Target.StaleHours,
+			cfg.Packages.InventoryOn())
+	}
+	volumes := base + "storage:\n  volumes:\n  - {id: volume1, path: " + root + ", low_mb: 20480}\n"
+	if _, issues := Parse([]byte(volumes)); len(issues) > 0 {
+		t.Fatalf("a volume of the device: %v", issues)
+	}
+	if _, issues := Parse([]byte(base + "  stale_hours: 24\nhealth: [{http: \"https://192.0.2.10:5001/\"}]\n")); len(issues) > 0 {
+		t.Fatalf("stale_hours and an http health check: %v", issues)
+	}
+	// It runs alone in its container under vordr-agent supervise and updates itself there (ADR-0273); a network
+	// instance, which shares the host agent's binary, still may not (the case above).
+	if _, issues := Parse([]byte(base + "agent_update: {enabled: true, public_key: \"" + key(t) + "\"}\n")); len(issues) > 0 {
+		t.Fatalf("self-update of an instance on its device: %v", issues)
+	}
+
+	dir := t.TempDir()
+	cred := filepath.Join(dir, "nas.cred")
+	if err := os.WriteFile(cred, []byte("USER=x\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(dir, "file")
+	if err := os.WriteFile(file, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	network := "node: delta\ntarget:\n  driver: synology-dsm\n  address: https://192.0.2.10:5001\n" +
+		"  server_name: delta.example\n  credentials: " + cred + "\n"
+	for name, tc := range map[string]struct{ yaml, field string }{
+		"no root":             {strings.Replace(base, "  root: "+root+"\n", "", 1), "target.root"},
+		"relative root":       {strings.Replace(base, root, "host", 1), "target.root"},
+		"missing root":        {strings.Replace(base, root, filepath.Join(dir, "none"), 1), "target.root"},
+		"root is a file":      {strings.Replace(base, root, file, 1), "target.root"},
+		"address":             {base + "  address: https://192.0.2.10:5001\n", "target"},
+		"credentials":         {base + "  credentials: " + cred + "\n", "target"},
+		"fingerprint":         {base + "  fingerprint: \"" + strings.Repeat("ab", 32) + "\"\n", "target"},
+		"stale_hours low":     {base + "  stale_hours: 12\n", "target.stale_hours"},
+		"stale_hours high":    {base + "  stale_hours: 1000\n", "target.stale_hours"},
+		"config_backup":       {base + "config_backup: {keep: 3}\n", "config_backup"},
+		"install":             {base + "install: {allowed_scopes: [all], default_scope: all}\n", "install"},
+		"reboot":              {base + "reboot: {allowed: true, window: {days: [mon], start: \"01:00\", end: \"02:00\"}}\n", "reboot.allowed"},
+		"apps":                {base + "apps: [{id: x, name: X, source: apt-package, package: jq}]\n", "apps"},
+		"packages":            {base + "packages: {inventory: true}\n", "packages.inventory"},
+		"systemd health":      {base + "health: [{systemd: nginx.service}]\n", "health[0]"},
+		"docker health":       {base + "health: [{docker: web}]\n", "health[0]"},
+		"volume without path": {base + "storage:\n  volumes:\n  - {id: system, low_mb: 8192}\n", "storage.volumes[0].path"},
+		"folders":             {base + "storage:\n  folders:\n  - {id: logs, path: " + root + ", max_mb: 10}\n", "storage.folders"},
+		"root on network":     {network + "  root: " + root + "\n", "target"},
+		"stale on network":    {network + "  stale_hours: 48\n", "target"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, issues := Parse([]byte(tc.yaml))
+			for _, i := range issues {
+				if i.Field == tc.field {
+					return
+				}
+			}
+			t.Fatalf("want an issue on %s, got %v", tc.field, issues)
+		})
+	}
+}
+
+// The images of the device an instance runs on come through an allowlist proxy, never the engine's socket
+// (ADR-0272); its inventory holds them alone.
+func TestFileTargetImages(t *testing.T) {
+	root := t.TempDir()
+	base := "node: nas\ntarget:\n  driver: synology-dsm-files\n  root: " + root + "\n"
+	images := base + "packages:\n  containers: true\n  container_engine: http://engine-proxy:2375\n"
+	cfg, issues := Parse([]byte(images))
+	if len(issues) > 0 {
+		t.Fatalf("images through the proxy: %v", issues)
+	}
+	if !cfg.Packages.InventoryOn() || cfg.Packages.DetectOn() {
+		t.Fatalf("inventory %v, detect %v", cfg.Packages.InventoryOn(), cfg.Packages.DetectOn())
+	}
+	network := "node: delta\ntarget:\n  driver: synology-dsm\n  address: https://192.0.2.10:5001\n" +
+		"  server_name: delta.example\n  credentials: /nowhere\n"
+	for name, tc := range map[string]struct{ yaml, field string }{
+		"no proxy":        {base + "packages:\n  containers: true\n", "packages.container_engine"},
+		"https":           {strings.Replace(images, "http://", "https://", 1), "packages.container_engine"},
+		"no port":         {strings.Replace(images, ":2375", "", 1), "packages.container_engine"},
+		"path":            {strings.Replace(images, ":2375", ":2375/v1.43", 1), "packages.container_engine"},
+		"user":            {strings.Replace(images, "http://", "http://someone@", 1), "packages.container_engine"},
+		"socket":          {strings.Replace(images, "http://engine-proxy:2375", "unix:///var/run/docker.sock", 1), "packages.container_engine"},
+		"without images":  {base + "packages:\n  container_engine: http://engine-proxy:2375\n", "packages.container_engine"},
+		"on a host":       {"node: h\npackages:\n  containers: true\n  container_engine: http://engine-proxy:2375\n", "packages.container_engine"},
+		"network driver":  {network + "packages:\n  containers: true\n  container_engine: http://engine-proxy:2375\n", "packages.container_engine"},
+		"detect":          {images + "  detect: true\n", "packages.detect"},
+		"locations":       {images + "  locations: [{id: svc, path: /opt/svc/venv}]\n", "packages"},
+		"image install":   {images + "install: {allowed_scopes: [\"image:web/app\"], default_scope: \"image:web/app\"}\n", "install"},
+		"docker health":   {images + "health: [{docker: web}]\n", "health[0]"},
+		"inventory alone": {base + "packages: {inventory: true}\n", "packages.inventory"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, issues := Parse([]byte(tc.yaml))
+			for _, i := range issues {
+				if i.Field == tc.field {
+					return
+				}
+			}
+			t.Fatalf("want an issue on %s, got %v", tc.field, issues)
+		})
+	}
+}

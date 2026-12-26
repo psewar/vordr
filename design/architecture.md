@@ -470,6 +470,10 @@ Results (`problem` = sets `binary_sensor.<node>_problem`):
 | `failed_target_tls` | proxy agent: the device's certificate does not match the pinned fingerprint or name | check the certificate; if it is new on purpose → adjust the fingerprint, otherwise someone may be in the middle | yes |
 | `failed_target_hostkey` | proxy agent over SSH: the device does not offer the pinned host key ([ADR-0094](../docs/adr/0094-ssh-drivers-use-the-system-openssh-client.md)) | check the host key (`ssh-keyscan`); if it is new on purpose → adjust `target.host_key`, otherwise someone may be in the middle | yes |
 | `failed_config_backup` | proxy agent: configuration backup failed or unusable ([ADR-0090](../docs/adr/0090-appliance-installs-need-a-fresh-config-backup.md)) | look at the instance's log; without a fresh backup no firmware update | yes |
+| `device_format_unknown` | proxy agent on its device: a file of the device is missing or has a form the driver does not know ([ADR-0271](../docs/adr/0271-an-agent-in-a-container-on-a-nas-reads-the-device-from-its-own-files.md)) | the instance's log names the file; after a firmware update a newer Vördr release reads the new form | yes |
+| `device_check_stale` | proxy agent on its device: the device's own update check has not run within `stale_hours`, or did not reach the update server ([ADR-0271](../docs/adr/0271-an-agent-in-a-container-on-a-nas-reads-the-device-from-its-own-files.md)) | check in the device that its update check runs (network, DNS, clock) | yes |
+| `raid_degraded` | proxy agent on its device: a data array misses a member ([ADR-0271](../docs/adr/0271-an-agent-in-a-container-on-a-nas-reads-the-device-from-its-own-files.md)) | check the backup, replace the disk, let the array rebuild | yes |
+| `disk_warning` | proxy agent on its device: the device judges a disk not normal ([ADR-0271](../docs/adr/0271-an-agent-in-a-container-on-a-nas-reads-the-device-from-its-own-files.md)) | look at the disk in the device's storage manager, plan its replacement | yes |
 | `failed_backup` | the backup right before the install did not come about (vzdump failed, PBS does not have it, the hypervisor is gone); nothing was installed ([ADR-0096](../docs/adr/0096-fresh-backup-right-before-the-install.md)). The hypervisor's agent also ends a failed `backup` job with it | look at the run's detail and the hypervisor's backup log | yes |
 | `failed_tool` | investigate job: the tool ended with an error or wrote nothing the agent could read ([ADR-0252](../docs/adr/0252-the-investigate-verb-runs-pinned-tools-on-request.md)) | look at `tool.log` in the run's folder on the host | yes |
 | `timeout` | run took longer than `install.timeout_min` | check the host | yes |
@@ -1934,6 +1938,10 @@ entry in `install.allowed_scopes`, Vördr only reports and pulls, starts or chan
     has no reference and counts as `skipped`.
   - State instead of error text: `no_engine` (no socket), `engine_unreachable` (socket there, engine does not answer).
     A container that disappears between the list and the query (404) is missing by itself only.
+  - Through an allowlist proxy (`packages.container_engine`, only for an instance on a NAS): the images come from the
+    container list and the image inspect by id alone, never a container's inspect or archive; a proxy that does not
+    answer is `engine_unreachable`
+    ([ADR-0272](../docs/adr/0272-container-images-through-an-allowlist-proxy-read-from-the-list-alone.md)).
 - **Location in the inventory:** `containers`, kind `container`, ecosystem `oci`. The agent sends it only to a hub that
   announces the feature `containers` ([ADR-0067](../docs/adr/0067-hub-announces-features.md)): An older hub would
   otherwise count the images among the pip/npm packages and take the findings as unknown.

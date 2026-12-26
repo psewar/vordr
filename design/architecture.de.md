@@ -496,6 +496,10 @@ Ergebnisse (`problem` = setzt `binary_sensor.<node>_problem`):
 | `failed_target_tls` | Stellvertreter: das Zertifikat des Geräts passt nicht zum festgenagelten Fingerabdruck bzw. Namen | Zertifikat prüfen; gewollt neu → Fingerabdruck anpassen, sonst sitzt vielleicht jemand dazwischen | ja |
 | `failed_target_hostkey` | Stellvertreter über SSH: das Gerät bietet nicht den festgenagelten Host-Schlüssel ([ADR-0094](../docs/adr/0094-ssh-drivers-use-the-system-openssh-client.md)) | Host-Schlüssel prüfen (`ssh-keyscan`); gewollt neu → `target.host_key` anpassen, sonst sitzt vielleicht jemand dazwischen | ja |
 | `failed_config_backup` | Stellvertreter: Konfigurationssicherung gescheitert oder unbrauchbar ([ADR-0090](../docs/adr/0090-appliance-installs-need-a-fresh-config-backup.md)) | Log der Instanz ansehen; ohne frische Sicherung kein Firmware-Update | ja |
+| `device_format_unknown` | Stellvertreter auf seinem Gerät: eine Datei des Geräts fehlt oder hat eine Form, die der Treiber nicht kennt ([ADR-0271](../docs/adr/0271-an-agent-in-a-container-on-a-nas-reads-the-device-from-its-own-files.md)) | das Log der Instanz nennt die Datei; nach einem Firmware-Update liest ein neueres Vördr-Release die neue Form | ja |
+| `device_check_stale` | Stellvertreter auf seinem Gerät: die eigene Update-Prüfung des Geräts lief nicht innert `stale_hours` oder erreichte den Update-Server nicht ([ADR-0271](../docs/adr/0271-an-agent-in-a-container-on-a-nas-reads-the-device-from-its-own-files.md)) | im Gerät prüfen, ob seine Update-Prüfung läuft (Netzwerk, DNS, Uhrzeit) | ja |
+| `raid_degraded` | Stellvertreter auf seinem Gerät: einem Datenverbund fehlt ein Mitglied ([ADR-0271](../docs/adr/0271-an-agent-in-a-container-on-a-nas-reads-the-device-from-its-own-files.md)) | Sicherung prüfen, Festplatte ersetzen, Verbund neu aufbauen lassen | ja |
+| `disk_warning` | Stellvertreter auf seinem Gerät: das Gerät beurteilt eine Festplatte nicht als normal ([ADR-0271](../docs/adr/0271-an-agent-in-a-container-on-a-nas-reads-the-device-from-its-own-files.md)) | Festplatte im Speicher-Manager des Geräts ansehen, Ersatz planen | ja |
 | `failed_backup` | das Backup direkt vor dem Install kam nicht zustande (vzdump scheiterte, PBS hat es nicht, der Hypervisor ist weg); installiert wurde nichts ([ADR-0096](../docs/adr/0096-fresh-backup-right-before-the-install.md)). Auch der Agent des Hypervisors beendet einen gescheiterten `backup`-Auftrag damit | Detail des Laufs und Backup-Log des Hypervisors ansehen | ja |
 | `failed_tool` | Untersuchung: das Werkzeug endete mit einem Fehler oder schrieb nichts Lesbares ([ADR-0252](../docs/adr/0252-the-investigate-verb-runs-pinned-tools-on-request.md)) | `tool.log` im Ordner des Laufs auf dem Host ansehen | ja |
 | `timeout` | Lauf dauerte länger als `install.timeout_min` | Host prüfen | ja |
@@ -2001,6 +2005,10 @@ Aktualisieren von Compose-Diensten auf den Neubau ihres Tags per Knopf
     angelegt wurde, hat keine Referenz und zählt als `skipped`.
   - Zustand statt Fehlertext: `no_engine` (kein Socket), `engine_unreachable` (Socket da, Engine antwortet nicht).
     Ein Container, der zwischen Liste und Abfrage verschwindet (404), fehlt nur selbst.
+  - Über einen Allowlist-Proxy (`packages.container_engine`, nur für eine Instanz auf einem NAS): Die Images kommen
+    allein aus der Containerliste und der Inspektion des Images über seine ID, nie aus der Inspektion oder dem Archiv
+    eines Containers; ein Proxy, der nicht antwortet, ist `engine_unreachable`
+    ([ADR-0272](../docs/adr/0272-container-images-through-an-allowlist-proxy-read-from-the-list-alone.md)).
 - **Ort im Bestand:** `containers`, Art `container`, Ökosystem `oci`. Der Agent schickt ihn nur einer Leitstelle, die
   das Merkmal `containers` ankündigt ([ADR-0067](../docs/adr/0067-hub-announces-features.md)): Eine ältere Leitstelle
   zählte die Images sonst zu den pip/npm-Paketen und hielte die Funde für unbekannt.

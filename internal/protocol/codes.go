@@ -107,6 +107,13 @@ const (
 	CodeFailedTargetTLS     Code = "failed_target_tls"
 	CodeFailedTargetHostKey Code = "failed_target_hostkey"
 	CodeFailedConfigBackup  Code = "failed_config_backup"
+	// What a proxy instance that reads its device from the device's own files finds (ADR-0271): a file of the device
+	// is missing or has a form the driver does not know; the device's own update check has not run for too long; a
+	// data array misses a member; the device judges a disk not normal.
+	CodeDeviceFormatUnknown Code = "device_format_unknown"
+	CodeDeviceCheckStale    Code = "device_check_stale"
+	CodeRaidDegraded        Code = "raid_degraded"
+	CodeDiskWarning         Code = "disk_warning"
 	// CodeFailedBackup: the backup right before an install did not come about (ADR-0096); the install never started.
 	// The hypervisor's agent ends a failed backup job with it as well.
 	CodeFailedBackup Code = "failed_backup"
@@ -162,6 +169,11 @@ var codes = []struct {
 	{CodeFailedTargetTLS, true},
 	{CodeFailedTargetHostKey, true},
 	{CodeFailedConfigBackup, true},
+	// The device itself: someone has to look, at the device or at a new release that reads its new form.
+	{CodeDeviceFormatUnknown, true},
+	{CodeDeviceCheckStale, true},
+	{CodeRaidDegraded, true},
+	{CodeDiskWarning, true},
 	{CodeFailedBackup, true},
 	{CodeFailedTool, true},
 	{CodeTimeout, true},

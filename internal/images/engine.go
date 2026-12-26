@@ -24,6 +24,12 @@ const DefaultSocket = "/var/run/docker.sock"
 type Engine struct {
 	Socket string
 	Client *http.Client
+	// Base: where requests go; "" for the unix socket. An allowlist proxy in front of the engine (ADR-0272) is
+	// reached as http://<name>:<port>.
+	Base string
+	// ListOnly: the image of each container comes from the list alone, never from the container's inspect, and
+	// nothing is read inside a container (ADR-0272). The proxy lets through nothing else.
+	ListOnly bool
 }
 
 // NewEngine returns an engine reader for the socket.
@@ -35,6 +41,24 @@ func NewEngine(socket string) Engine {
 			return dialer.DialContext(ctx, "unix", socket)
 		}},
 	}}
+}
+
+// NewProxiedEngine returns an engine reader for an allowlist proxy at base (ADR-0272): list only, no proxy of the
+// environment, no redirects.
+func NewProxiedEngine(base string) Engine {
+	return Engine{Base: strings.TrimSuffix(base, "/"), ListOnly: true, Client: &http.Client{
+		Timeout:       30 * time.Second,
+		Transport:     &http.Transport{DialContext: (&net.Dialer{Timeout: 5 * time.Second}).DialContext},
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}}
+}
+
+// Where: the socket, or the proxy's address - the location's path in the inventory.
+func (e Engine) Where() string {
+	if e.Base != "" {
+		return e.Base
+	}
+	return e.Socket
 }
 
 // Running is one image the host runs, with the containers that run it.
@@ -93,14 +117,17 @@ var (
 
 // Running lists the images of the running containers. code says why the list is missing or incomplete.
 func (e Engine) Running(ctx context.Context) ([]Running, string) {
-	if fi, err := os.Stat(e.Socket); err != nil || fi.Mode()&os.ModeSocket == 0 {
-		return nil, CodeNoEngine
+	if e.Base == "" {
+		if fi, err := os.Stat(e.Socket); err != nil || fi.Mode()&os.ModeSocket == 0 {
+			return nil, CodeNoEngine
+		}
 	}
-	var list []struct {
-		ID string `json:"Id"`
-	}
+	var list []listedContainer
 	if e.get(ctx, "/containers/json", &list) != engineOK { // running ones only: the engine's default
 		return nil, CodeEngineUnreachable
+	}
+	if e.ListOnly {
+		return e.runningFromList(ctx, list)
 	}
 	byImage := map[string]*Running{}
 	var order []string
@@ -150,6 +177,67 @@ func (e Engine) Running(ctx context.Context) ([]Running, string) {
 	return out, ""
 }
 
+// listedContainer is what the agent reads of the container list. The list carries the container's environment as
+// little as its inspect leaves out: name, image and labels only.
+type listedContainer struct {
+	ID      string            `json:"Id"`
+	Names   []string          `json:"Names"`
+	Image   string            `json:"Image"`   // the reference it was created with; the image id once the tag moved
+	ImageID string            `json:"ImageID"` // sha256:...
+	Labels  map[string]string `json:"Labels"`
+}
+
+// runningFromList builds the running images from the list and the image inspect alone (ADR-0272). A container whose
+// list entry names an image id in place of a reference (its tag was moved since) keeps no reference: the location
+// counts it as skipped, and it is not compared until the container is created again.
+func (e Engine) runningFromList(ctx context.Context, list []listedContainer) ([]Running, string) {
+	byImage := map[string]*Running{}
+	var order []string
+	for _, c := range list {
+		if !containerID.MatchString(c.ID) || !imageID.MatchString(c.ImageID) || len(c.Names) == 0 {
+			continue
+		}
+		ref := c.Image
+		if imageID.MatchString(ref) || bareImageID.MatchString(ref) {
+			ref = ""
+		}
+		key := ref + "\x00" + c.ImageID
+		r := byImage[key]
+		if r == nil {
+			img, ans := e.inspectImage(ctx, c.ImageID)
+			switch ans {
+			case engineGone:
+				continue
+			case engineFailed:
+				return nil, CodeEngineUnreachable
+			}
+			r = &Running{Reference: ref, ImageID: c.ImageID, RepoDigests: img.RepoDigests, Created: img.Created,
+				Platform: img.platform(), RepoTags: img.RepoTags, BuiltLocally: builtLocally(img.RepoDigests,
+					img.Config.Labels)} // no ContainerID: nothing is read inside a container
+			byImage[key] = r
+			order = append(order, key)
+		}
+		r.Containers = append(r.Containers, strings.TrimPrefix(c.Names[0], "/"))
+		doc := containerDoc{}
+		doc.Config.Labels = c.Labels
+		if s, ok := doc.service(); ok {
+			r.Services = append(r.Services, s.Name())
+		}
+	}
+	out := make([]Running, 0, len(order))
+	for _, k := range order {
+		r := byImage[k]
+		slices.Sort(r.Containers)
+		slices.Sort(r.Services)
+		r.Services = slices.Compact(r.Services)
+		out = append(out, *r)
+	}
+	return out, ""
+}
+
+// bareImageID: an image id as the list shows it without its algorithm.
+var bareImageID = regexp.MustCompile(`^[0-9a-f]{12,64}$`)
+
 // containerDoc is what the agent reads of a container's inspection.
 type containerDoc struct {
 	ID           string `json:"Id"`
@@ -195,7 +283,11 @@ func (e Engine) inspectImage(ctx context.Context, ref string) (imageDoc, engineA
 
 // get reads one answer of the engine into v.
 func (e Engine) get(ctx context.Context, path string, v any) engineAnswer {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://engine"+path, nil)
+	base := e.Base
+	if base == "" {
+		base = "http://engine" // the unix socket: the host part is not used
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+path, nil)
 	if err != nil {
 		return engineFailed
 	}
