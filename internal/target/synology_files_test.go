@@ -171,7 +171,8 @@ func TestDSMFilesSourcesUnchecked(t *testing.T) {
 	}
 	d.write(dsmAutoUpgrade, testDaily)
 	st, res = d.check()
-	if !res.OK() || st.Facts[FactSourcesUnchecked] != "true" || len(st.Offers) != 4 || st.Offers[0].From != "" {
+	if !res.OK() || st.Facts[FactSourcesUnchecked] != "true" || len(st.Offers) != 4 || st.Offers[0].From != "" ||
+		!st.Offers[0].FromUnknown {
 		t.Fatalf("no list: %+v %v %+v", res, st.Facts, st.Offers)
 	}
 }
@@ -250,7 +251,6 @@ func TestDSMFilesFormatUnknown(t *testing.T) {
 		"list without version":    {dsmPackageList, `{"packages":{"ExampleSync":{"additional":{}}}}`},
 		"list timestamp":          {dsmPackageList, `{"packages":{},"timestamp":"soon"}`},
 		"daily not a map":         {dsmAutoUpgrade, `["ExampleSync"]`},
-		"mdstat":                  {"mdstat", "md0 : something else\n"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			d := newDSMFiles(t)
@@ -374,5 +374,126 @@ func TestNewerPackageVersion(t *testing.T) {
 		if newer, ok := newerVersion(tc.a, tc.b); newer != tc.newer || ok != tc.ok {
 			t.Errorf("%s over %s: %v %v", tc.a, tc.b, newer, ok)
 		}
+	}
+}
+
+// The result of DSM's check stays until its next one: an update installed since, or a newer one, is no offer.
+func TestDSMFilesUpdateInstalledSince(t *testing.T) {
+	for name, tc := range map[string]struct {
+		build, fix string
+		offers     int
+	}{
+		"before":      {"69057", "3", 1},
+		"same build":  {"69059", "3", 1},
+		"installed":   {"69059", "4", 0},
+		"newer":       {"69059", "5", 0},
+		"newer build": {"69060", "0", 0},
+	} {
+		d := newDSMFiles(t)
+		d.write(dsmCheckFile, testCheckAvailable) // 7.2.1-69059 Update 4
+		d.write(dsmVersionFile, strings.NewReplacer(`"69057"`, `"`+tc.build+`"`, `smallfixnumber="3"`,
+			`smallfixnumber="`+tc.fix+`"`).Replace(testVersion))
+		if st, res := d.check(); !res.OK() || len(st.Offers) != tc.offers || (st.Facts[FactDSMReboot] != "") != (tc.offers > 0) {
+			t.Errorf("%s: %+v %+v %v", name, res, st.Offers, st.Facts)
+		}
+	}
+}
+
+// A package newer than the daily check's version, installed since, is no offer back.
+func TestDSMFilesDailyCheckIsNoDowngrade(t *testing.T) {
+	d := newDSMFiles(t) // ExampleSync 4.0.2-0050, ExampleViewer 3.3.0-0400
+	d.write(dsmAutoUpgrade, `{"ExampleSync":"4.0.1-0099","ExampleViewer":"3.3.0-0401"}`)
+	st, res := d.check()
+	want := []Offer{{Name: "package ExampleViewer", Version: "3.3.0-0401", From: "3.3.0-0400"}}
+	if !res.OK() || !slices.Equal(st.Offers, want) {
+		t.Fatalf("%+v %+v", res, st.Offers)
+	}
+}
+
+// The newest source list says whether the full list is behind, the oldest whether the sources are checked; times are
+// compared in whole seconds, as the list's is.
+func TestDSMFilesAgesOfTheSourceLists(t *testing.T) {
+	d := newDSMFiles(t)
+	d.write(dsmPackageList, strings.Replace(testList, "TIMESTAMP", d.unix(-2*time.Hour), 1))
+	d.write(dsmVendorFeed, testFeed(`"ExampleBackup":{"version":"2.0.4-0180"}`))
+	d.age(dsmVendorFeed, 3*time.Hour)
+	d.write(dsmOtherFeed, testFeed(`"community-tool":{"version":"1.6.0-1"}`)) // 1 h ago
+	st, res := d.check()
+	want := []Offer{{Name: "package community-tool", Version: "1.6.0-1", From: "1.4.9-1"}}
+	if !res.OK() || !slices.Equal(st.Offers, want) ||
+		st.Facts[FactPackageSourcesAt] != d.now.Add(-3*time.Hour).Format(time.RFC3339) {
+		t.Fatalf("one newer source list: %+v %+v %v", res, st.Offers, st.Facts)
+	}
+	d.age(dsmOtherFeed, 2*time.Hour-300*time.Millisecond) // in the list's second
+	if st, _ = d.check(); st.Facts[FactPackageListAt] == "" || len(st.Offers) != 2 {
+		t.Fatalf("the same second: %+v %v", st.Offers, st.Facts)
+	}
+}
+
+// A file of the updates in an unknown form fails the check, but the array and the disk stay known beside it; one of
+// the health in an unknown form is a finding, and the updates stay known.
+func TestDSMFilesUpdatesAndHealthApart(t *testing.T) {
+	d := newDSMFiles(t)
+	d.write(dsmOtherFeed, `{"beta":{}}`)
+	d.write("mdstat", strings.Replace(testMdstat, "[3/3] [UUU]", "[3/2] [UU_]", 1))
+	st, res := d.check()
+	if res.Code != protocol.CodeDeviceFormatUnknown || st.Health == nil || st.Health.Code != protocol.CodeRaidDegraded {
+		t.Fatalf("unknown source list: %+v %+v", res, st.Health)
+	}
+	d = newDSMFiles(t)
+	d.write(dsmCheckFile, testCheckAvailable)
+	d.write("mdstat", "md0 : something else\n")
+	st, res = d.check()
+	if !res.OK() || len(st.Offers) != 1 || st.Health.Code != protocol.CodeDeviceFormatUnknown ||
+		!strings.HasPrefix(st.Health.Detail, "mdstat") {
+		t.Fatalf("unknown mdstat: %+v %+v %+v", res, st.Offers, st.Health)
+	}
+	d.write(dsmDisks+"/sata2/smart", "failing")
+	if st, _ = d.check(); st.Health.Code != protocol.CodeDiskWarning {
+		t.Fatalf("a disk beside an unknown mdstat: %+v", st.Health)
+	}
+}
+
+// Every disk's state is read, and the facts stay within the 64 the hub takes of one source.
+func TestDSMFilesManyDisks(t *testing.T) {
+	d := newDSMFiles(t)
+	for i := 4; i <= 70; i++ {
+		d.write(dsmDisks+"/sata"+strconv.Itoa(i)+"/temperature", "30")
+	}
+	d.write(dsmDisks+"/sata9/predict_status", "failing") // sorts last
+	st, res := d.check()
+	if !res.OK() || st.Health.Code != protocol.CodeDiskWarning || st.Health.Facts[FactDisks] != "70" ||
+		st.Health.Facts[FactTemperaturesLeft] != "14" || len(st.Health.Facts) > 64 {
+		t.Fatalf("%+v %d facts, %s left, %s", res, len(st.Health.Facts), st.Health.Facts[FactTemperaturesLeft], st.Health.Detail)
+	}
+}
+
+// The forms of DSM's own kernel: the level raidF1, the member state E; and a cache on the first partitions, which is
+// no system array.
+func TestParseMdstatOfDSM(t *testing.T) {
+	for name, tc := range map[string]struct {
+		line, counts      string
+		degraded, unknown bool
+	}{
+		"raidF1":           {"md2 : active raidF1 sda3[0] sdb3[1] sdc3[2]", "[3/3] [UUU]", false, false},
+		"raidF1 degraded":  {"md2 : active raidF1 sda3[0] sdb3[1]", "[3/2] [UU_]", true, false},
+		"E in the status":  {"md2 : active raid5 sda3[0] sdb3[1] sdc3[2]", "[3/3] [UEU]", true, false},
+		"E as the flag":    {"md2 : active raid5 sda3[0] sdb3[1](E) sdc3[2]", "[3/3] [UUU]", true, false},
+		"two flags":        {"md2 : active raid1 sda3[0] sdb3[1](W)(F)", "[2/2] [UU]", true, false},
+		"E without counts": {"md2 : active linear sda3[0](E)", "64k rounding", true, false},
+		"linear":           {"md2 : active linear sda3[0]", "64k rounding", false, false},
+		"raid0":            {"md2 : active raid0 sda3[0] sdb3[1]", "64k chunks", false, false},
+		"unknown status":   {"md2 : active raid1 sda3[0] sdb3[1]", "[2/2] [UX]", false, true},
+		"nvme cache":       {"md3 : active raid1 nvme0n1p1[0]", "[2/1] [U_]", true, false},
+	} {
+		arrays, ok := parseMdstat("Personalities : [raid1]\n" + tc.line + "\n      1000 blocks super 1.2 " + tc.counts + "\n")
+		if !ok || len(arrays) != 1 || arrays[0].system || arrays[0].degraded != tc.degraded || arrays[0].unknown != tc.unknown {
+			t.Errorf("%s: %v %+v", name, ok, arrays)
+		}
+	}
+	d := newDSMFiles(t)
+	d.write("mdstat", strings.Replace(testMdstat, "[3/3] [UUU]", "[3/3] [UXU]", 1))
+	if st, res := d.check(); !res.OK() || st.Health.Code != protocol.CodeDeviceFormatUnknown {
+		t.Errorf("unknown status: %+v %+v", res, st.Health)
 	}
 }

@@ -4,6 +4,7 @@ package agent
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -42,8 +43,10 @@ type Supervisor struct {
 	Args         []string // the agent's arguments: run --config ...
 	Delay        time.Duration
 	Log          *log.Logger
-	// VersionOf: what "<path> version" says; "" when it does not answer.
-	VersionOf func(path string) string
+	// VersionOf: what "<path> version" says, and whether it said anything.
+	VersionOf func(path string) (string, versionAnswer)
+	// placed: Place put the image's binary at Exe.
+	placed bool
 }
 
 // NewSupervisor returns the supervisor for exe with the image's binary and version, or why not: exe must be an
@@ -68,25 +71,58 @@ func NewSupervisor(exe, imageVersion string, args []string, logger *log.Logger) 
 		Log: logger, VersionOf: binaryVersion}, ""
 }
 
+// versionAnswer is what asking a binary for its version gave.
+type versionAnswer int
+
+const (
+	versionSaid   versionAnswer = iota // it said its version
+	versionNone                        // it ran and said none, or cannot be executed at all
+	versionUnsure                      // it did not answer in time, or the system could not start it just now
+)
+
+// How a binary is asked: versionAttempts times while the answer is unsure, versionTimeout each. A NAS that starts is
+// busy, and its slowness says nothing about the binary.
+const (
+	versionAttempts = 3
+	versionTimeout  = 30 * time.Second
+)
+
 // binaryVersion asks a binary for its version, as the self-update's smoke test does.
-func binaryVersion(path string) string {
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+func binaryVersion(path string) (string, versionAnswer) { return askVersion(path, versionTimeout) }
+
+func askVersion(path string, timeout time.Duration) (string, versionAnswer) {
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, path, "version").Output()
-	if err != nil {
-		return ""
+	cmd := exec.CommandContext(ctx, path, "version")
+	cmd.WaitDelay = time.Second // a child of it that keeps the output open does not hold this up
+	out, err := cmd.Output()
+	var exit *exec.ExitError
+	switch {
+	case ctx.Err() != nil:
+		return "", versionUnsure
+	case errors.As(err, &exit):
+		if ws, ok := exit.Sys().(syscall.WaitStatus); ok && ws.Signaled() && ws.Signal() == syscall.SIGKILL {
+			return "", versionUnsure // ended from outside, as for want of memory
+		}
+		return "", versionNone
+	case errors.Is(err, syscall.ENOEXEC), errors.Is(err, os.ErrPermission), errors.Is(err, os.ErrNotExist),
+		errors.Is(err, syscall.ELIBBAD):
+		return "", versionNone
+	case err != nil:
+		return "", versionUnsure
 	}
 	v := strings.TrimSpace(string(out))
 	if !protocol.ValidVersion(v) {
-		return ""
+		return "", versionNone
 	}
-	return v
+	return v, versionSaid
 }
 
 // Place puts the image's binary at Exe when none is there, when the one there does not say its version, when the
 // image's is a newer release, or when the one there is a hand build (not X.Y.Z) and the image's is another version. A
 // newer release in place, from a self-update, stays: a rebuilt image with an older release does not take the agent
-// back, and a hand build in the image does not replace a release. A hand build in place came from an image - a
+// back, and a hand build in the image does not replace a release. One that does not answer in time stays as well: it
+// may be that newer release on a busy device. A hand build in place came from an image - a
 // self-update installs releases only - so another image is the operator's choice. It returns what it did.
 func (s *Supervisor) Place() (string, error) {
 	if err := os.MkdirAll(filepath.Dir(s.Exe), 0o755); err != nil {
@@ -101,9 +137,15 @@ func (s *Supervisor) Place() (string, error) {
 	case !in.Mode().IsRegular():
 		return "", fmt.Errorf("%s is not a regular file", s.Exe)
 	}
-	have := s.VersionOf(s.Exe)
+	have, answer := s.VersionOf(s.Exe)
+	for n := 1; answer == versionUnsure && n < versionAttempts; n++ {
+		have, answer = s.VersionOf(s.Exe)
+	}
 	switch {
-	case have == "":
+	case answer == versionUnsure:
+		return "kept the binary in place, which did not answer for its version (image: " + s.ImageVersion +
+			"); remove it to take the image's", nil
+	case answer == versionNone:
 		return "placed " + s.ImageVersion + " (the binary in place does not say its version)", s.copyImage()
 	case protocol.NewerRelease(s.ImageVersion, have), !protocol.IsRelease(have) && have != s.ImageVersion:
 		return "placed " + s.ImageVersion + " (in place: " + have + ")", s.copyImage()
@@ -138,7 +180,44 @@ func (s *Supervisor) copyImage() error {
 	if err := tmp.Close(); err != nil {
 		return err
 	}
-	return os.Rename(tmp.Name(), s.Exe)
+	if err := os.Rename(tmp.Name(), s.Exe); err != nil {
+		return err
+	}
+	s.placed = true
+	return nil
+}
+
+// ResumeGuard starts the update guard again for an update that was not settled when the container stopped: the guard
+// the agent started ended with the container (ADR-0273). It runs from the image's binary, not from the new one it
+// watches, and has its whole window again. Nothing to do when no update is pending, when there is no previous binary
+// to go back to, or when Place put the image's binary in place of the new one. It returns the job it watches, or "".
+func (s *Supervisor) ResumeGuard(cfgPath, stateDir string) (string, error) {
+	if s.placed {
+		return "", nil
+	}
+	if _, err := os.Stat(s.Exe + ".old"); errors.Is(err, os.ErrNotExist) {
+		return "", nil
+	}
+	raw, err := os.ReadFile(markerFile(stateDir))
+	if errors.Is(err, os.ErrNotExist) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	var m updateMarker
+	if err := json.Unmarshal(raw, &m); err != nil {
+		return "", fmt.Errorf("update marker: %w", err) // the agent removes it at its start
+	}
+	if m.JobID == "" {
+		return "", errors.New("update marker names no job")
+	}
+	cmd := guardCommand(s.Image, s.Exe, cfgPath, m.JobID)
+	cmd.Env = append(os.Environ(), SupervisorEnv+"="+strconv.Itoa(os.Getpid()))
+	if err := cmd.Start(); err != nil {
+		return "", err
+	}
+	return m.JobID, cmd.Process.Release() // reaped by reap
 }
 
 // Run starts the binary at Exe and starts it again Delay after it ends, until ctx ends: then it passes SIGTERM on and

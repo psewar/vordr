@@ -50,8 +50,11 @@ type Offer struct {
 	Version string // as the device names it; UnknownVersion when it does not say
 	// From: the installed version this offer replaces, for an offer that is not the firmware (a package on the device,
 	// ADR-0198). Empty for the firmware, whose installed version is Status.Installed.
-	From     string
-	Security bool // the vendor marks it as a security update
+	From string
+	// FromUnknown: the offer is for something else than the firmware, and the device does not say which version of it is
+	// installed. From is empty then, and Status.Installed does not stand for it.
+	FromUnknown bool
+	Security    bool // the vendor marks it as a security update
 	// KeptBack: no install through Vördr takes it - a release the device offers only in another branch of its updates,
 	// which the operator switches in the device's own settings (ADR-0204). It still counts as pending.
 	KeptBack bool

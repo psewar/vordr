@@ -47,3 +47,27 @@ func TestOnItsDevice(t *testing.T) {
 		t.Fatalf("under the supervisor: no self-update, log %q", logged.String())
 	}
 }
+
+// storage measures the volumes of an instance on its device, as check-config says; one for an appliance elsewhere
+// has none.
+func TestStorageOnItsDevice(t *testing.T) {
+	dir := t.TempDir()
+	path := writeFile(t, filepath.Join(dir, "agent.yaml"), "node: nas\nstate_dir: "+dir+
+		"\ntarget: {driver: synology-dsm-files, root: "+dir+"}\nstorage: {volumes: [{id: volume1, path: "+dir+"}]}\n")
+	var out bytes.Buffer
+	if code := storage(path, &out); code != 0 || !strings.Contains(out.String(), "volume1") {
+		t.Fatalf("%d %s", code, out.String())
+	}
+}
+
+func TestConfigOfTheSupervisedAgent(t *testing.T) {
+	for want, args := range map[string][]string{
+		"/a":                     {"run", "--config", "/a"},
+		"/b":                     {"run", "--config=/b"},
+		policy.DefaultConfigPath: {"run"},
+	} {
+		if got := configOf(args); got != want {
+			t.Errorf("%v: %s, want %s", args, got, want)
+		}
+	}
+}

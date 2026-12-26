@@ -30,6 +30,12 @@ func fakeBinary(t *testing.T, path, v, body string) {
 	}
 }
 
+// versionAt: the version the binary at path says, "" for none.
+func versionAt(path string) string {
+	v, _ := binaryVersion(path)
+	return v
+}
+
 func testSupervisor(t *testing.T, imageVersion string) *Supervisor {
 	t.Helper()
 	dir := t.TempDir()
@@ -46,8 +52,8 @@ func testSupervisor(t *testing.T, imageVersion string) *Supervisor {
 // image's is newer; a newer one from a self-update stays (ADR-0273).
 func TestSupervisorPlacesTheBinary(t *testing.T) {
 	s := testSupervisor(t, "0.70.0")
-	if did, err := s.Place(); err != nil || !strings.HasPrefix(did, "placed 0.70.0") || binaryVersion(s.Exe) != "0.70.0" {
-		t.Fatalf("none in place: %q %v, now %q", did, err, binaryVersion(s.Exe))
+	if did, err := s.Place(); err != nil || !strings.HasPrefix(did, "placed 0.70.0") || versionAt(s.Exe) != "0.70.0" {
+		t.Fatalf("none in place: %q %v, now %q", did, err, versionAt(s.Exe))
 	}
 	for name, tc := range map[string]struct {
 		inPlace, want string
@@ -61,8 +67,8 @@ func TestSupervisorPlacesTheBinary(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			fakeBinary(t, s.Exe, tc.inPlace, "exit 0")
 			did, err := s.Place()
-			if err != nil || strings.HasPrefix(did, "placed") != tc.placed || binaryVersion(s.Exe) != tc.want {
-				t.Fatalf("%q %v, now %q", did, err, binaryVersion(s.Exe))
+			if err != nil || strings.HasPrefix(did, "placed") != tc.placed || versionAt(s.Exe) != tc.want {
+				t.Fatalf("%q %v, now %q", did, err, versionAt(s.Exe))
 			}
 		})
 	}
@@ -249,5 +255,85 @@ func TestInstanceSelfUpdateNeedsTheSupervisor(t *testing.T) {
 	if _, why := NewSelfUpdate(cfg, "agent.yaml"); strings.Contains(why, "supervise") || strings.Contains(why, "root") ||
 		strings.Contains(why, "systemd-run") {
 		t.Errorf("under the supervisor: %q", why)
+	}
+}
+
+// A binary that does not answer in time, or that the system cannot start just now, is asked again and stays: it may
+// be a newer release on a busy device. One that ran and said no version, or cannot run at all, gives way (ADR-0273).
+func TestSupervisorKeepsABinaryThatDoesNotAnswer(t *testing.T) {
+	s := testSupervisor(t, "0.70.0")
+	_ = os.MkdirAll(filepath.Dir(s.Exe), 0o755)
+	fakeBinary(t, s.Exe, "0.75.0", "exit 0")
+	asked, late := 0, 100
+	s.VersionOf = func(path string) (string, versionAnswer) {
+		if asked++; asked <= late {
+			return "", versionUnsure
+		}
+		return binaryVersion(path)
+	}
+	if did, err := s.Place(); err != nil || !strings.HasPrefix(did, "kept") || asked != versionAttempts || versionAt(s.Exe) != "0.75.0" {
+		t.Fatalf("no answer: %q %v, asked %d", did, err, asked)
+	}
+	asked, late = 0, 1
+	if did, _ := s.Place(); !strings.HasPrefix(did, "kept 0.75.0") || asked != 2 {
+		t.Fatalf("answers the second time: %q, asked %d", did, asked)
+	}
+	for name, tc := range map[string]struct {
+		script string
+		want   versionAnswer
+	}{
+		"slow":        {"#!/bin/sh\nsleep 20\n", versionUnsure},
+		"killed":      {"#!/bin/sh\nkill -9 $$\n", versionUnsure},
+		"fails":       {"#!/bin/sh\nexit 1\n", versionNone},
+		"no program":  {"\x7fELF cut short", versionNone},
+		"no runnable": {"#!/no/such/interpreter\n", versionNone},
+	} {
+		path := filepath.Join(t.TempDir(), "vordr-agent")
+		if err := os.WriteFile(path, []byte(tc.script), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if _, got := askVersion(path, time.Second); got != tc.want {
+			t.Errorf("%s: %d, want %d", name, got, tc.want)
+		}
+	}
+}
+
+// The guard ends with the container: the supervisor starts it again, from the image's binary, for an update still
+// pending - and only then.
+func TestSupervisorResumesTheGuard(t *testing.T) {
+	s := testSupervisor(t, "0.70.0")
+	state, ran := t.TempDir(), filepath.Join(t.TempDir(), "ran")
+	fakeBinary(t, s.Image, "0.70.0", `echo "$VORDR_SUPERVISOR $@" > `+ran+`.tmp; mv `+ran+`.tmp `+ran)
+	_ = os.MkdirAll(filepath.Dir(s.Exe), 0o755)
+	fakeBinary(t, s.Exe, "0.75.0", "exit 0")
+	resume := func(want string) {
+		t.Helper()
+		if job, err := s.ResumeGuard("/c/agent.yaml", state); err != nil || job != want {
+			t.Fatalf("%q %v, want %q", job, err, want)
+		}
+	}
+	resume("") // no update pending
+	if err := writeJSON(markerFile(state), updateMarker{JobID: "j1", From: "0.74.0", To: "0.75.0"}); err != nil {
+		t.Fatal(err)
+	}
+	resume("") // no previous binary to go back to
+	fakeBinary(t, s.Exe+".old", "0.74.0", "exit 0")
+	s.placed = true
+	resume("") // the image's binary runs, not the new one
+	s.placed = false
+	resume("j1")
+	want := fmt.Sprintf("%d update-guard --config /c/agent.yaml --job j1 --exe %s\n", os.Getpid(), s.Exe)
+	var raw []byte
+	for deadline := time.Now().Add(10 * time.Second); len(raw) == 0 && time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+		raw, _ = os.ReadFile(ran)
+	}
+	if string(raw) != want {
+		t.Errorf("guard: %q, want %q", raw, want)
+	}
+	if err := os.WriteFile(markerFile(state), []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if job, err := s.ResumeGuard("/c/agent.yaml", state); err == nil || job != "" {
+		t.Errorf("unreadable marker: %q", job)
 	}
 }

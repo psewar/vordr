@@ -169,16 +169,17 @@ health:
   | Gelesen unter `root` | Ergibt |
   |---|---|
   | `etc.defaults/VERSION` | das installierte DSM, als `<Version>-<Build> Update <n>` |
-  | `var/update/check_result/update` | ein Angebot "DSM", wenn DSMs eigene Prüfung eines fand; `security` aus seinem Typ |
+  | `var/update/check_result/update` | ein Angebot "DSM", wenn DSMs eigene Prüfung eines fand, das noch nicht installiert ist; `security` aus seinem Typ |
   | `run/synopkg/pkglist/installed.enu` | die installierten Versionen; hat das Fenster des Paketzentrums sie geschrieben, ein Angebot `package <Name>` je Upgrade, das es anbietet, aus jeder Quelle, und wie viele Pakete sich selbst aktualisieren |
   | `run/synopkg/pkglist/synoserver.filtered.enu`, `otherserver.filtered.enu` | die Versionen, die der Server des Herstellers und die anderen Quellen anbieten: wo die volle Liste nicht entscheidet, ein Angebot je installiertem Paket mit einer neueren stabilen Version |
-  | `var/cache/synopkg/notification/autoupgrade.syno` | die tägliche Prüfung der Pakete des Herstellers: ein Angebot, das die Liste darüber noch nicht hat, weggelassen, sobald die Liste seine Version als installiert zeigt |
+  | `var/cache/synopkg/notification/autoupgrade.syno` | die tägliche Prüfung der Pakete des Herstellers: ein Angebot, das die Liste darüber noch nicht hat, weggelassen, sobald die Liste seine Version oder eine neuere als installiert zeigt |
   | `usr/syno/etc/update.conf` | Fakt `dsm_autoupdate_type`; `self_update` bleibt unbekannt, die Datei sagt nicht klar, ob DSM installiert |
-  | `run/synostorage/disks/<Disk>/` | `disk_warning`, wenn ein Zustand des Speicher-Managers nicht `normal` ist; die Temperatur als Fakt |
-  | `/proc/mdstat` (das des Kernels) | `raid_degraded`, wenn einem Datenverbund ein Mitglied fehlt; die Systempartitionen über alle Schächte zählen nicht |
+  | `run/synostorage/disks/<Disk>/` | `disk_warning`, wenn ein Zustand des Speicher-Managers nicht `normal` ist; die Temperatur als Fakt, von bis zu 56 Disks |
+  | `/proc/mdstat` (das des Kernels) | `raid_degraded`, wenn einem Datenverbund oder einem Cache ein Mitglied fehlt oder eines einen Diskfehler hat (`E`); die Systemverbünde `md0` und `md1` über alle Schächte zählen nicht |
 
-  Der Treiber vergleicht keine Versionen; ein Angebot ist, was DSM anbietet. Eine Datei in unbekannter Form beendet die
-  Prüfung mit `device_format_unknown` und dem Namen der Datei. DSMs Prüfung älter als `stale_hours`, oder eine, die den
+  Ein Angebot ist, was DSM anbietet; der Treiber vergleicht Versionen nur, um wegzulassen, was inzwischen installiert
+  ist, und wo die Quellenlisten entscheiden. Eine Datei der Updates in unbekannter Form beendet
+  deren Prüfung mit `device_format_unknown` und dem Namen der Datei. DSMs Prüfung älter als `stale_hours`, oder eine, die den
   Update-Server nicht erreichte, ist `device_check_stale`. Die Liste des Paketzentrums ist ein Zwischenspeicher der
   letzten Abfrage, mit den Feldern, die jener Aufrufer wollte; nur das Fenster des Paketzentrums fragt nach den Upgrades
   (dann hat jedes Paket `available_operation`). Wo sie keine hat oder älter als die Quellenlisten ist, entscheiden die
@@ -187,7 +188,8 @@ health:
   verglichen). Ist, was entscheidet, älter als `stale_hours`, oder entscheidet nichts: Der Fakt
   `sources_unchecked: true` sagt, dass Updates aus anderen Quellen nicht bekannt sind. Disks, Verbünde und das Alter von DSMs Prüfung bilden die Quelle
   `device-health` des Berichts, `check_failed` mit dem dringendsten Code (`raid_degraded`, dann `disk_warning`, dann
-  `device_check_stale`); die Leitstelle zählt die Updates ohne sie, so bleiben sie neben einem Problem des Geräts
+  `device_format_unknown` für eine Datei davon, dann `device_check_stale`), auch neben einer gescheiterten Prüfung der
+  Updates; die Leitstelle zählt die Updates ohne sie, so bleiben sie neben einem Problem des Geräts
   bekannt. Eine Konfigurationssicherung gibt es nicht: `check-config` lehnt `config_backup` und
   `install` ab, eine Adresse, Zugangsdaten und Zertifikat, und `storage.volumes` ohne `path`; die eigene Wurzel des
   Containers und `/boot` werden nicht gemeldet, und ein Volume unter `root` wird mit dem eigenen Pfad des Geräts
@@ -281,7 +283,9 @@ holt neue Releases. Die Instanzen haben `agent_update` aus.
   ins Zustands-Volume, wenn dort kein neueres Release liegt (ein Handbuild weicht einem anderen Image), startet sie, startet sie 5 s nach ihrem Ende wieder und
   räumt ab, was endet. Das Update läuft dann wie auf jedem Linux-Host: Probelauf, Update-Wächter (hier ein Prozess in
   eigener Sitzung, der nach dem Ende des Agenten dem Supervisor gehört), Tausch, Ende; der Supervisor startet die neue
-  Binary. Der Neustart durch den Wächter ist `SIGUSR1` an den Supervisor, der den Agenten beendet. Ausserhalb des
+  Binary. Der Neustart durch den Wächter ist `SIGUSR1` an den Supervisor, der den Agenten beendet. Startet der Container neu, bevor
+  das Update bestätigt ist, startet der Supervisor den Wächter wieder. Eine Binary, die nicht rechtzeitig ihre Version
+  nennt, bleibt. Ausserhalb des
   Supervisors bekommt eine solche Instanz kein Selbst-Update.
 
 ### 4.4 Konfigurationssicherung (ADR-0090)

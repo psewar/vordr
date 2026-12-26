@@ -88,11 +88,17 @@ func armGuard(ctx context.Context, run runner.Runner, exe, cfg, job string) erro
 // outlives this process, goes to the supervisor once this one ends, and the supervisor reaps it. Start returns once the
 // guard runs exe, which is still this binary before the swap.
 func armGuardSupervised(exe, cfg, job string) error {
-	cmd := exec.Command(exe, "update-guard", "--config", cfg, "--job", job, "--exe", exe)
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
-	cmd.Stdout, cmd.Stderr = os.Stderr, os.Stderr // the container's log
+	cmd := guardCommand(exe, exe, cfg, job)
 	if err := cmd.Start(); err != nil {
 		return err
 	}
 	return cmd.Process.Release()
+}
+
+// guardCommand: the update guard for the binary at exe, run from the binary bin.
+func guardCommand(bin, exe, cfg, job string) *exec.Cmd {
+	cmd := exec.Command(bin, "update-guard", "--config", cfg, "--job", job, "--exe", exe)
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	cmd.Stdout, cmd.Stderr = os.Stderr, os.Stderr // the container's log
+	return cmd
 }

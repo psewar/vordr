@@ -178,3 +178,21 @@ func TestDeviceHealthKeepsTheUpdatesKnown(t *testing.T) {
 		t.Fatalf("problem: %+v", v.Problem)
 	}
 }
+
+// A disk or an array goes before a source whose updates could not be read; its other findings do not.
+func TestDeviceHealthCodeComesFirst(t *testing.T) {
+	fw := source.Report{Source: "synology-dsm-files", State: protocol.SourceCheckFailed, Code: protocol.CodeDeviceFormatUnknown}
+	for health, want := range map[protocol.Code]protocol.Code{
+		protocol.CodeRaidDegraded:     protocol.CodeRaidDegraded,
+		protocol.CodeDiskWarning:      protocol.CodeDiskWarning,
+		protocol.CodeDeviceCheckStale: protocol.CodeDeviceFormatUnknown,
+	} {
+		h := source.Report{Source: source.DeviceHealth, State: protocol.SourceCheckFailed, Code: health}
+		if got := checkFailedCode(wire.Report{Sources: []source.Report{fw, h}}); got != want {
+			t.Errorf("%s: %s, want %s", health, got, want)
+		}
+	}
+	if got := checkFailedCode(wire.Report{Sources: []source.Report{{State: protocol.SourceUpToDate}}}); got != "" {
+		t.Errorf("nothing failed: %s", got)
+	}
+}

@@ -118,7 +118,7 @@ func packageOffers(out []byte, kv map[string]string) ([]Offer, Result) {
 	if format == "" {
 		for _, pkg := range strings.Split(kv["packages_outdated"], ",") {
 			if pkg = strings.TrimSpace(pkg); pkg != "" {
-				offers = append(offers, Offer{Name: "package " + pkg, Version: UnknownVersion})
+				offers = append(offers, Offer{Name: "package " + pkg, Version: UnknownVersion, FromUnknown: true})
 			}
 		}
 		return offers, Result{}

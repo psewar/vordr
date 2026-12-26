@@ -205,8 +205,8 @@ func TestPfsenseEarlierRootJob(t *testing.T) {
 	if !res.OK() {
 		t.Fatalf("check: %+v", res)
 	}
-	sameOffers(t, st.Offers, []Offer{{Name: "package pkg-a-1.0", Version: UnknownVersion},
-		{Name: "package pkg-b-2.0_1", Version: UnknownVersion}})
+	sameOffers(t, st.Offers, []Offer{{Name: "package pkg-a-1.0", Version: UnknownVersion, FromUnknown: true},
+		{Name: "package pkg-b-2.0_1", Version: UnknownVersion, FromUnknown: true}})
 	if _, ok := st.Facts["updates_format"]; ok {
 		t.Errorf("facts name a form the root job did not: %v", st.Facts)
 	}

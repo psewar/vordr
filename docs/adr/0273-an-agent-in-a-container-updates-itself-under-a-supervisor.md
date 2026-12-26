@@ -48,10 +48,14 @@ Chosen: **option 1**.
   * at start it copies the image's own binary to `--exe` when none is there, or when the image's is a newer release.
     It never replaces a newer one with an older one, nor a release with a hand build (not `X.Y.Z`). A hand build in
     place came from an image, since a self-update installs releases only, so it gives way to an image of another
-    version;
+    version. One that does not answer for its version within three attempts of 30 seconds stays: it may be a newer
+    release on a device that is busy starting;
+  * it starts the update guard again, from the image's binary, when an update is still pending: the guard the agent
+    started ended with the container. The guard has its whole window again. When the supervisor just put the image's
+    binary in place, there is nothing to watch;
   * it starts the binary at `--exe`, restarts it 5 seconds after it ends, reaps orphaned processes, and passes a stop
     of the container on to it;
-  * it knows nothing of releases, the hub or signatures.
+  * it knows nothing of the hub or signatures, and of an update only the marker's job.
 * **Update.** The agent in the container announces `agent_update` like any agent. The update runs as on Windows: the
   old agent writes the marker, starts the guard as a detached process, swaps the binary at `--exe` and ends. The
   supervisor starts the new one. When the guard acts, it ends the agent's process and the supervisor starts the binary
@@ -80,13 +84,15 @@ Not chosen:
   new image.
 * Bad, because the binary lives in the state volume, outside the image. Whoever can write that volume on the NAS
   replaces the agent. Only root on the NAS can.
+* Bad, because a binary in the volume that hangs also when asked for its version, with no update pending, stays until
+  someone removes it. The log says so.
 * Neutral: a rebuilt image with an older release leaves the newer binary in the volume in place.
 
 ### Confirmation
 
 * `internal/agent`: the supervisor copies the image's binary only when none, one that does not say its version, or an
   older release is in place, or a hand build and the image's is another version, and never a hand build over a
-  release; it restarts the binary after it ends, ends it for the guard's
+  release, nor over one that does not answer in time; it starts the guard again for a pending update only; it restarts the binary after it ends, ends it for the guard's
   request, passes SIGTERM on and reaps orphans (a test that reaps only the agent's own id leaves zombies and fails). It
   runs in a process of its own in the test, since it reaps every child. An instance outside the supervisor gets no
   self-update; under it neither root nor `systemd-run` is asked for. The swap, the confirmation and the guard's

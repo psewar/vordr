@@ -70,14 +70,19 @@ Chosen: **option 1**, driver `synology-dsm-files`.
   | RAID | `/proc/mdstat` | problem `raid_degraded` when a data array misses a member |
 
   * The system partitions DSM spreads over every slot miss a member for each empty slot. They do not count as
-    degraded; only arrays that hold a volume do.
+    degraded; only the others do. They are the arrays `md0` and `md1` on the first two partitions of the disks: the
+    partition alone does not tell, since an SSD cache may lie on the first one too. DSM's kernel names a RAID level of
+    its own, `raidF1`, and marks a member with a disk error `E`: such an array counts as degraded. A redundant array
+    whose member status has another form is `device_format_unknown`.
   * Folders are mounted, not files, where DSM replaces a file by a new one: a mount of the file would keep showing the
     old one. The version file is the exception, because its folder holds DSM's whole configuration. The package
     center's lists live in a memory file system that DSM fills anew after each start: `/run/synopkg` is mounted, not
     the list folder below it.
   * Where DSM has decided, the instance takes that: the full list's upgrades and DSM's update check. From the daily
-    file it takes only a version that differs from the installed one, so a package updated since that check is not
-    listed.
+    file it takes only a version newer than the installed one, or one it cannot compare that differs from it, so a
+    package updated since that check is not listed. DSM's own update is no offer once the installed version is the
+    offered one or newer: the result stays until DSM's next check. Without the list, the installed version of a
+    package stays empty.
   * The list of installed packages is a cache of the last query anyone made of the package center, with the fields
     that caller asked for (its top-level `additional` is their mask). The package center's own window asks for all of
     them, the upgrades among them: then every package has `available_operation`, empty where there is no upgrade.
@@ -88,7 +93,9 @@ Chosen: **option 1**, driver `synology-dsm-files`.
   * The package center fetches its source lists also without its window, before it writes the list of installed
     packages: the vendor's server and the other sources, filtered for this device and DSM, per package the stable
     and the beta versions. Where the full list does not decide, or is older than these lists, the instance offers per
-    installed package the newest stable version that is newer than the installed one. It compares as DSM's versions
+    installed package the newest stable version that is newer than the installed one. The newer of the two source
+    lists says whether the full list is behind, in whole seconds as the list's own time; the older one is the age
+    reported. It compares as DSM's versions
     are built: the dotted number groups from the left, a missing one as 0, then the build after the dash. A version in
     any other form is not compared and counted in the fact `packages_uncompared`. An installed beta ahead of the
     stable version is no offer. A source list without a single version is `device_format_unknown`: reading on would
@@ -97,8 +104,11 @@ Chosen: **option 1**, driver `synology-dsm-files`.
     lists), the instance reports the fact `sources_unchecked: true`: the vendor's updates still come daily.
 * **Health.** Disks, arrays and the age of DSM's update check form a source of their own in the report,
   `device-health`, like the configuration backup of other instances: `check_failed` with the most urgent code
-  (`raid_degraded`, then `disk_warning`, then `device_check_stale`), all findings in its detail. A failed check of the
-  firmware sends none. The hub counts the updates without it: a finding is the host's problem, and the updates the
+  (`raid_degraded`, then `disk_warning`, then `device_check_stale`), all findings in its detail. A file of it in an
+  unknown form is a finding, `device_format_unknown`, after the disks and arrays. It is read and sent also when the
+  check of the updates failed, and the hub then shows a degraded array or a disk before that failure. Every disk's
+  state is read; the temperatures are facts of up to 56 disks, since the hub takes 64 facts of one source, and
+  `disk_temperatures_left_out` counts the others. The agent logs the detail of each failed source. The hub counts the updates without it: a finding is the host's problem, and the updates the
   device offers stay known beside it.
 * **Strict formats.** Each file is read by its known keys. A missing file, a missing key or an unknown shape gives the
   fixed code `device_format_unknown` with the file's name, never a guess
@@ -148,8 +158,10 @@ Not chosen:
   vendor and from another source, a vendor update only in the daily file, a package updated since that check, the
   update setting, the list missing and stale, a list without upgrades, the source lists deciding over a partial or
   older list and not over a newer full one, versions compared and not, a source list without versions, disks normal
-  and not, arrays degraded and complete with the system partitions of
-  empty slots, an unknown key, a missing file and a stale check.
+  and not, more disks than facts, arrays degraded and complete, with DSM's own level and member state, a cache on
+  the first partitions, with the system partitions of
+  empty slots, an unknown key, a missing file and a stale check; the health beside a failed check of the updates, and
+  the updates beside an unknown file of the health.
 * `internal/policy`: `check-config` accepts the instance with `root` and volumes, and refuses install, config backup,
   reboot, apps, a `systemd` or `docker` health check, an address and credentials for this driver.
 * By hand on a device, before a release that changes the parsers: the updates the package center shows are the ones

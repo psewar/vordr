@@ -165,15 +165,16 @@ health:
   | Read below `root` | Gives |
   |---|---|
   | `etc.defaults/VERSION` | the installed DSM, as `<version>-<build> Update <n>` |
-  | `var/update/check_result/update` | an offer "DSM" when DSM's own check found one; `security` from its type |
+  | `var/update/check_result/update` | an offer "DSM" when DSM's own check found one that is not installed yet; `security` from its type |
   | `run/synopkg/pkglist/installed.enu` | the installed versions; when the package center's window wrote it, one offer `package <name>` per upgrade it offers, every source, and how many packages update themselves |
   | `run/synopkg/pkglist/synoserver.filtered.enu`, `otherserver.filtered.enu` | the versions the vendor's server and the other sources offer: where the full list does not decide, an offer per installed package with a newer stable version |
-  | `var/cache/synopkg/notification/autoupgrade.syno` | the daily check of the vendor's packages: an offer the list above does not have yet, left out once the list shows its version installed |
+  | `var/cache/synopkg/notification/autoupgrade.syno` | the daily check of the vendor's packages: an offer the list above does not have yet, left out once the list shows its version or a newer one installed |
   | `usr/syno/etc/update.conf` | fact `dsm_autoupdate_type`; `self_update` stays unknown, the file does not say plainly whether DSM installs |
-  | `run/synostorage/disks/<disk>/` | `disk_warning` when a state of the storage manager is not `normal`; the temperature as a fact |
-  | `/proc/mdstat` (the kernel's) | `raid_degraded` when a data array misses a member; the system partitions, spread over every slot, do not count |
+  | `run/synostorage/disks/<disk>/` | `disk_warning` when a state of the storage manager is not `normal`; the temperature as a fact, of up to 56 disks |
+  | `/proc/mdstat` (the kernel's) | `raid_degraded` when a data array or a cache misses a member or has one with a disk error (`E`); the system arrays `md0` and `md1`, spread over every slot, do not count |
 
-  The driver compares no versions; an offer is what DSM offers. A file in an unknown form ends the check with
+  An offer is what DSM offers; the driver compares versions only to leave out what is installed by now, and where
+  the source lists decide. A file of the updates in an unknown form ends their check with
   `device_format_unknown` and the file's name. DSM's check older than `stale_hours`, or one that did not reach the
   update server, is `device_check_stale`. The package center's list is a cache of the last query of it, with the fields
   that caller asked for; only the package center's own window asks for the upgrades (then every package has
@@ -181,7 +182,8 @@ health:
   package the newest stable version newer than the installed one, compared by the dotted number groups and the build
   (another form is counted in `packages_uncompared`, not compared). What decides older than `stale_hours`, or nothing
   at all: the fact `sources_unchecked: true` says that updates from other sources are not known. Disks, arrays and the age of DSM's check form the report's source `device-health`, `check_failed` with the
-  most urgent code (`raid_degraded`, then `disk_warning`, then `device_check_stale`); the hub counts the updates without
+  most urgent code (`raid_degraded`, then `disk_warning`, then `device_format_unknown` for a file of these, then
+  `device_check_stale`), also beside a failed check of the updates; the hub counts the updates without
   it, so they stay known beside a problem of the device. There is no configuration backup:
   `check-config` refuses `config_backup` and `install`, an address, credentials and certificate, and `storage.volumes`
   without `path`; the container's own root and `/boot` are not reported, and a volume below `root` is reported by the
@@ -270,7 +272,8 @@ packages) fetches new releases. The instances have `agent_update` off.
   volume unless a newer release is there (a hand build in place gives way to another image), starts it, starts it again 5 s after it ends and reaps what ends. The update
   then runs as on any Linux host: smoke test, update guard (here a process of its own session, which goes to the
   supervisor once the agent ends), swap, end; the supervisor starts the new binary. The guard's restart is `SIGUSR1` to
-  the supervisor, which ends the agent. Outside the supervisor such an instance gets no self-update.
+  the supervisor, which ends the agent. When the container restarts before the update is confirmed, the supervisor
+  starts the guard again. A binary in place that does not answer for its version in time stays. Outside the supervisor such an instance gets no self-update.
 
 ### 4.4 Configuration backup (ADR-0090)
 

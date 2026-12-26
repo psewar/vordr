@@ -125,9 +125,10 @@ func (c targetChecker) Check(ctx context.Context) wire.Report {
 			if o.KeptBack { // the hub leaves it out of what the install button takes (ADR-0204)
 				fw.KeptBack++
 			}
-			// An offer for something else than the firmware (a package on the device) names what it replaces.
+			// An offer for something else than the firmware (a package on the device) names what it replaces,
+			// or that the device does not say (FromUnknown): then From stays empty.
 			from := o.From
-			if from == "" {
+			if from == "" && !o.FromUnknown {
 				from = st.Installed
 			}
 			fw.Packages = append(fw.Packages, source.Package{Name: o.Name, From: from, To: o.Version,
@@ -138,11 +139,16 @@ func (c targetChecker) Check(ctx context.Context) wire.Report {
 		}
 	}
 	sources := []source.Report{fw}
-	if h := st.Health; res.OK() && h != nil {
+	if h := st.Health; h != nil { // also beside a failed check of the updates (ADR-0271)
 		sources = append(sources, deviceHealth(*h, at))
 	}
 	if c.maxAge > 0 {
 		sources = append(sources, c.backup(ctx, at, res))
+	}
+	for _, s := range sources { // the hub shows the code; which file, array or disk it is stands here
+		if s.State == protocol.SourceCheckFailed {
+			c.logf("check of %s: %s (%s)", s.Source, s.Code, s.Detail)
+		}
 	}
 	return wire.Report{T: wire.TReport, CheckedAt: at, Sources: sources}
 }
