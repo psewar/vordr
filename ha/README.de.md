@@ -102,6 +102,8 @@ Host wurde geprüft und hat nichts zu aktualisieren, z. B. als Template-Bedingun
   Zweig und stellt dieses Release zurück, damit endet das Problem, und das Release bleibt als ausstehend sichtbar. Ein
   neueres Release bringt den Hinweis zurück; `vordr-hub unhold <node>` auf der Leitstelle beendet die Zurückstellung
   ([ADR-0208](../docs/adr/0208-a-release-in-another-branch-can-be-held-from-home-assistant.md)).
+- Die Zahl der ausstehenden Updates nennt die Pakete mit ihren Versionen im Attribut `packages`, höchstens 30; der
+  Recorder behält die Liste nicht.
 - Pakete, die ein Windows-Host in seiner `agent.yaml` hält (`install.hold`), bleiben in der Zahl der ausstehenden
   Updates; ihr Attribut `held_packages` nennt sie mit dem Grund. Kein Knopf nimmt sie, und sie lösen kein Problem aus
   ([ADR-0229](../docs/adr/0229-a-winget-package-is-held-in-agent-yaml-and-shown-as-held.md)).

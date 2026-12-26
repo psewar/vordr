@@ -107,6 +107,28 @@ async def test_held_packages(hass: HomeAssistant, fake_hub: FakeHub, entry: Mock
     )
 
 
+async def test_pending_packages(hass: HomeAssistant, fake_hub: FakeHub, entry: MockConfigEntry) -> None:
+    """The count of pending updates names every package the hub sends, also those the summary of the update entity has
+    no room for; the recorder leaves the list out (ADR-0101). The count of security updates has none, nor has a host
+    with nothing pending or with a failed check."""
+    packages = [{"name": f"example-package-{i}", "from": "1.0.0", "to": "1.1.0"} for i in range(12)]
+    packages[0]["security"] = True
+    del packages[1]["from"]  # newly installed as a dependency
+    system = {"installed_version": "TestOS 1", "packages": packages}
+    fake_hub.hosts["pc"] = host_view("pc", pending=12, security=1, system=system)
+    fake_hub.hosts["golf"] = host_view("golf", pending=0, security=0, system={"installed_version": "TestOS 1"})
+    failed = host_view("hotel", system={"installed_version": "TestOS 1"})
+    failed.update(pending=None, security=None)
+    fake_hub.hosts["hotel"] = failed
+    await setup(hass, entry)
+    pending = hass.states.get("sensor.vordr_pc_pending_updates")
+    assert pending.state == "12" and pending.attributes["packages"] == packages
+    assert "packages" in pending.state_info["unrecorded_attributes"]
+    assert hass.states.get("update.vordr_pc_system").attributes["release_summary"].endswith("…")
+    for other in ("pc_security_updates", "golf_pending_updates", "hotel_pending_updates"):
+        assert "packages" not in hass.states.get(f"sensor.vordr_{other}").attributes
+
+
 async def test_older_copies(hass: HomeAssistant, fake_hub: FakeHub, entry: MockConfigEntry) -> None:
     """ADR-0235: the count of pending updates names the installed copies whose newest version is installed beside them,
     without counting them; the count of security updates does not, and without one there is no such attribute."""
