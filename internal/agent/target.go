@@ -20,8 +20,9 @@ const ConfigBackupSource = source.ConfigBackup
 
 // TargetChecker reports on an appliance through its driver (design/proxy-agent.md) and keeps its configuration
 // backup fresh (ADR-0090): with every check it exports again once the newest good export is older than maxAge less a
-// margin, so a daily check keeps it inside maxAge. A check the device does not answer is tried again before it is
-// reported (ADR-0220); logf, if set, says so for each attempt.
+// margin, so a daily check keeps it inside maxAge. maxAge 0: the driver exports nothing (ADR-0271), and no backup is
+// reported. A check the device does not answer is tried again before it is reported (ADR-0220); logf, if set, says so
+// for each attempt.
 func TargetChecker(d target.Driver, store target.Store, maxAge time.Duration, now func() time.Time,
 	logf func(format string, args ...any)) Checker {
 	if logf == nil {
@@ -124,9 +125,10 @@ func (c targetChecker) Check(ctx context.Context) wire.Report {
 			if o.KeptBack { // the hub leaves it out of what the install button takes (ADR-0204)
 				fw.KeptBack++
 			}
-			// An offer for something else than the firmware (a package on the device) names what it replaces.
+			// An offer for something else than the firmware (a package on the device) names what it replaces,
+			// or that the device does not say (FromUnknown): then From stays empty.
 			from := o.From
-			if from == "" {
+			if from == "" && !o.FromUnknown {
 				from = st.Installed
 			}
 			fw.Packages = append(fw.Packages, source.Package{Name: o.Name, From: from, To: o.Version,
@@ -136,7 +138,33 @@ func (c targetChecker) Check(ctx context.Context) wire.Report {
 			fw.KeptBackWhy = protocol.KeptBackOtherBranch
 		}
 	}
-	return wire.Report{T: wire.TReport, CheckedAt: at, Sources: []source.Report{fw, c.backup(ctx, at, res)}}
+	sources := []source.Report{fw}
+	if h := st.Health; h != nil { // also beside a failed check of the updates (ADR-0271)
+		sources = append(sources, deviceHealth(*h, at))
+	}
+	if c.maxAge > 0 {
+		sources = append(sources, c.backup(ctx, at, res))
+	}
+	for _, s := range sources { // the hub shows the code; which file, array or disk it is stands here
+		if s.State == protocol.SourceCheckFailed {
+			c.logf("check of %s: %s (%s)", s.Source, s.Code, s.Detail)
+		}
+	}
+	return wire.Report{T: wire.TReport, CheckedAt: at, Sources: sources}
+}
+
+// deviceHealth reports the state of the device itself (ADR-0271) as a source of its own, as the backup is one: a
+// finding is check_failed with its code, which sets the host's problem like any failed check.
+func deviceHealth(h target.Health, at time.Time) source.Report {
+	rep := source.Report{Source: source.DeviceHealth, State: protocol.SourceUpToDate, CheckedAt: at,
+		Facts: map[string]string{}}
+	for k, v := range h.Facts {
+		rep.Facts[k] = v
+	}
+	if h.Code != "" {
+		rep.State, rep.Code, rep.Detail = protocol.SourceCheckFailed, h.Code, h.Detail
+	}
+	return rep
 }
 
 // backup renews the export when due and reports how fresh the newest good one is. When the device could not be

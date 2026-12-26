@@ -1,0 +1,46 @@
+# The agent on a NAS with DSM (ADR-0271, ADR-0272, ADR-0273): it reads the device from DSM's own files, mounted
+# read-only below /host, and the images of the containers through the allowlist proxy. Neither container has a
+# capability, a published port or a writable root; only the proxy holds the engine's socket, on a network of its own
+# with the agent alone. The folder of this file holds agent.yaml and haproxy.cfg (deploy/README.md).
+name: vordr
+
+services:
+  agent:
+    image: vordr-agent-nas      # built from Dockerfile, with the binary of a signed release
+    restart: unless-stopped
+    user: "0:0"                 # DSM's files are root's, mode 0600; without a capability it reads no other user's
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    tmpfs: [/tmp]
+    networks: [engine, hub]
+    volumes:
+      - ./agent.yaml:/etc/vordr/agent.yaml:ro
+      - state:/var/lib/vordr    # identity, journal, the binary the agent updates
+      - /etc.defaults/VERSION:/host/etc.defaults/VERSION:ro
+      - /var/update/check_result:/host/var/update/check_result:ro
+      - /usr/syno/etc/update.conf:/host/usr/syno/etc/update.conf:ro
+      - /var/cache/synopkg/notification:/host/var/cache/synopkg/notification:ro
+      - /run/synopkg:/host/run/synopkg:ro   # the parent: the package center replaces the list's folder
+      - /run/synostorage/disks:/host/run/synostorage/disks:ro
+      - /volume1/vordr:/host/volume1:ro     # an empty folder per volume, for its free space (storage.volumes)
+
+  engine-proxy:
+    image: haproxy:3.2-alpine
+    restart: unless-stopped
+    user: "0:0"                 # the socket is root's; no capability beyond its owner
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    networks: [engine]
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - ./haproxy.cfg:/usr/local/etc/haproxy/haproxy.cfg:ro
+
+networks:
+  engine:
+    internal: true              # the agent and the proxy alone, no route out
+  hub: {}                       # the agent's way to the hub
+
+volumes:
+  state: {}

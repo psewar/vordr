@@ -129,6 +129,11 @@ NOT_EXPLAINED: Final = frozenset(
         "failed_target_hostkey",
         # an investigation: no install excerpt, its tool log stays on the host
         "failed_tool",
+        # the device itself, read from its own files (ADR-0271): no run to explain, the text says where to look
+        "device_format_unknown",
+        "device_check_stale",
+        "raid_degraded",
+        "disk_warning",
     }
 )
 

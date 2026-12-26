@@ -85,6 +85,11 @@ func usage() {
   update-guard --job <id> --exe <path>
                         started by the agent itself before it swaps its binary (ADR-0098): if that update is still
                         pending after 15 min, put <path>.old back and restart the agent. Exit 0, 1 rollback failed
+  supervise --exe <path> -- run --config <agent.yaml>
+                        Linux, the first process of a container (ADR-0273): put this binary at <path> in the state
+                        volume unless a newer release is there, run it with the arguments after --, start it again
+                        5 s after it ends, reap what ends, pass a stop on. The agent updates itself there. Exit: the
+                        agent's last, 2 refused
   version
 
   Default config: %s
@@ -92,6 +97,9 @@ func usage() {
 }
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "supervise" { // its arguments after -- are the agent's
+		os.Exit(supervise(os.Args[2:]))
+	}
 	cfgPath := policy.DefaultConfigPath
 	var verb, plan, planDeps, reason, job, exe, stray, findings string
 	var roots []string
@@ -331,7 +339,11 @@ func checkConfig(path string) int {
 	if b := cfg.GuestBackup; b != nil {
 		fmt.Printf("       guest backups before installs: to %s, at most %d min each (never pruned)\n", b.Storage, b.TimeoutMin)
 	}
-	if t := cfg.Target; t != nil {
+	if t := cfg.Target; t != nil && t.FromFiles() {
+		// The device's own files (ADR-0271): no address, no credentials, no configuration backup.
+		fmt.Printf("       target: %s, the device's files below %s, DSM's check stale after %d h\n", t.Driver, t.Root,
+			t.StaleHours)
+	} else if t != nil {
 		tlsWay := "certificate for " + t.ServerName
 		switch fp := t.TargetFingerprint(); {
 		case t.HostKey != "": // SSH drivers pin the host key instead (ADR-0094)
@@ -622,10 +634,31 @@ func targetSetup(ctx context.Context, cfg policy.Config, logger *log.Logger) (ag
 	if !res.OK() {
 		return nil, nil, facts.Host{}, res
 	}
-	store := target.Store{Dir: filepath.Join(cfg.StateDir, "config-backups"), Keep: cfg.ConfigBackup.Keep}
-	checker := agent.TargetChecker(d, store, time.Duration(cfg.ConfigBackup.MaxAgeH)*time.Hour, time.Now,
-		logger.Printf)
+	// A driver that reads the device's files exports nothing (ADR-0271): no store, and maxAge 0 reports no backup.
+	store, maxAge := target.Store{}, time.Duration(0)
+	if b := cfg.ConfigBackup; b != nil {
+		store = target.Store{Dir: filepath.Join(cfg.StateDir, "config-backups"), Keep: b.Keep}
+		maxAge = time.Duration(b.MaxAgeH) * time.Hour
+	}
+	checker := agent.TargetChecker(d, store, maxAge, time.Now, logger.Printf)
 	return checker, agent.TargetInstaller(d, store, time.Now), agent.TargetFacts(ctx, cfg.Node, d), target.Result{}
+}
+
+// onItsDevice gives an instance on its own device, in a container of its own, what is its there: the device's volumes
+// mounted into it (ADR-0271), the device's images through the allowlist proxy (ADR-0272) and, under vordr-agent
+// supervise, its own update (ADR-0273).
+func onItsDevice(client *agent.Client, cfg policy.Config, path string, logger *log.Logger) {
+	if len(cfg.Storage.Volumes) > 0 {
+		client.Readings = agent.Readings(cfg)
+	}
+	if cfg.Packages.Containers {
+		client.Inventory = agent.Inventory(cfg, cfg.StateDir, version, logger, time.Now)
+	}
+	updater, why := agent.NewSelfUpdate(cfg, path)
+	client.Updater = updater
+	if updater == nil && cfg.AgentUpdate.Enabled {
+		logger.Printf("self-update off: %s", why)
+	}
 }
 
 // runAgent runs in the foreground until interrupted.
@@ -669,8 +702,9 @@ func runAgentCtx(ctx context.Context, path string, toFile bool, onClient func(*a
 	if cfg.Target != nil {
 		// A proxy instance (design/proxy-agent.md): it speaks for its appliance only. No reboot, containers, packages or
 		// self-update - they would act on the container it runs in (4.3: the container's own agent updates the shared
-		// binary and restarts the instances). It installs only through the appliance's own updater, where the driver
-		// can (ADR-0205); agent.yaml decides whether it may.
+		// binary and restarts the instances); on its own device, in a container of its own, the device's images and
+		// its own update are its (ADR-0272, ADR-0273). It installs only through the appliance's own updater, where
+		// the driver can (ADR-0205); agent.yaml decides whether it may.
 		checker, installer, host, res := targetSetup(ctx, cfg, logger)
 		if !res.OK() {
 			logger.Printf("target %s: %s %s", cfg.Target.Driver, res.Code, res.Detail)
@@ -680,8 +714,13 @@ func runAgentCtx(ctx context.Context, path string, toFile bool, onClient func(*a
 		if installer != nil {
 			client.Installer = installer
 		}
+		where := cfg.Target.Address
+		if cfg.Target.FromFiles() {
+			where = "its files below " + cfg.Target.Root
+			onItsDevice(client, cfg, path, logger)
+		}
 		logger.Printf("vordr-agent %s, node %s for %s at %s, fingerprint %s, hub %s, verbs %v", version, cfg.Node,
-			cfg.Target.Driver, cfg.Target.Address, id.Fingerprint(), cfg.Hub.URL, client.Verbs())
+			cfg.Target.Driver, where, id.Fingerprint(), cfg.Hub.URL, client.Verbs())
 		if onClient != nil {
 			onClient(client)
 		}

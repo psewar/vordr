@@ -32,6 +32,16 @@ type Status struct {
 	// reports it so that Home Assistant shows who installs (ADR-0092).
 	SelfUpdate string
 	Facts      map[string]string
+	// Health: the state of the device itself, where the driver reads it (disks, arrays, its own update check;
+	// ADR-0271). nil: the driver does not read it.
+	Health *Health
+}
+
+// Health is what a driver found about the device itself, besides its updates.
+type Health struct {
+	Code   protocol.Code // empty: nothing to look at; else the most urgent finding (raid_degraded, disk_warning, ...)
+	Detail string        // every finding, for people
+	Facts  map[string]string
 }
 
 // Offer is one update the device offers.
@@ -40,8 +50,11 @@ type Offer struct {
 	Version string // as the device names it; UnknownVersion when it does not say
 	// From: the installed version this offer replaces, for an offer that is not the firmware (a package on the device,
 	// ADR-0198). Empty for the firmware, whose installed version is Status.Installed.
-	From     string
-	Security bool // the vendor marks it as a security update
+	From string
+	// FromUnknown: the offer is for something else than the firmware, and the device does not say which version of it is
+	// installed. From is empty then, and Status.Installed does not stand for it.
+	FromUnknown bool
+	Security    bool // the vendor marks it as a security update
 	// KeptBack: no install through Vördr takes it - a release the device offers only in another branch of its updates,
 	// which the operator switches in the device's own settings (ADR-0204). It still counts as pending.
 	KeptBack bool
@@ -104,6 +117,9 @@ type Driver interface {
 
 // Open builds the driver agent.yaml names. cfg must have passed check-config.
 func Open(t *policy.Target) (Driver, Result) {
+	if t.Driver == "synology-dsm-files" { // reads files below root: no credentials, no network (ADR-0271)
+		return newSynologyFiles(t.Root, time.Duration(t.StaleHours)*time.Hour), Result{}
+	}
 	creds, res := ReadCredentials(t.Credentials)
 	if !res.OK() {
 		return nil, res

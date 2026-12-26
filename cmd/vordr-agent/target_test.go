@@ -32,3 +32,14 @@ func TestCheckConfigTarget(t *testing.T) {
 		t.Fatalf("check-config pfsense: exit %d", rc)
 	}
 }
+
+// check-config of an instance that reads its device's files (ADR-0271): it has no configuration backup, and the
+// summary once panicked on it.
+func TestCheckConfigFileTarget(t *testing.T) {
+	dir := t.TempDir()
+	path := writeFile(t, filepath.Join(dir, "nas.yaml"), "node: nas\nstate_dir: "+dir+
+		"\ntarget:\n  driver: synology-dsm-files\n  root: "+dir+"\n")
+	if rc := checkConfig(path); rc != 0 {
+		t.Fatalf("check-config: exit %d", rc)
+	}
+}

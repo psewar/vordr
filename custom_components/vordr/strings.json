@@ -302,6 +302,10 @@
               "failed_target_tls": "Device certificate does not match",
               "failed_target_hostkey": "Device SSH host key does not match",
               "failed_config_backup": "Configuration backup failed",
+              "device_format_unknown": "Device file in an unknown form",
+              "device_check_stale": "The device's own update check is not running",
+              "raid_degraded": "RAID array degraded",
+              "disk_warning": "Disk warning",
               "failed_backup": "Backup before the install failed",
               "failed_tool": "Investigation tool failed",
               "timeout": "Timed out",
@@ -348,6 +352,10 @@
               "failed_target_tls": "Check the device's certificate; if it changed on purpose, update the pinned fingerprint - otherwise someone may be in between",
               "failed_target_hostkey": "Check the device's SSH host key (ssh-keyscan); if it changed on purpose, update target.host_key - otherwise someone may be in between",
               "failed_config_backup": "Look at the proxy instance's log; without a fresh backup no firmware update starts",
+              "device_format_unknown": "Look in the instance's log which file it is; a firmware update of the device may have changed its form, which a newer Vördr release reads",
+              "device_check_stale": "Check in the device that its update check runs and reaches the update server (network, DNS, clock)",
+              "raid_degraded": "Look at the device's storage manager: check the backup, replace the failed disk and let the array rebuild",
+              "disk_warning": "Look at the disk's state in the device's storage manager and plan its replacement",
               "failed_backup": "Read the run's detail and the hypervisor's backup log; nothing was installed",
               "failed_tool": "Look at tool.log in the run's folder on the host",
               "timeout": "Check the host",
@@ -395,6 +403,10 @@
               "failed_target_tls": "Device certificate does not match",
               "failed_target_hostkey": "Device SSH host key does not match",
               "failed_config_backup": "Configuration backup failed",
+              "device_format_unknown": "Device file in an unknown form",
+              "device_check_stale": "The device's own update check is not running",
+              "raid_degraded": "RAID array degraded",
+              "disk_warning": "Disk warning",
               "failed_backup": "Backup before the install failed",
               "failed_tool": "Investigation tool failed",
               "timeout": "Timed out",
@@ -482,6 +494,10 @@
           "failed_target_tls": "Device certificate does not match",
           "failed_target_hostkey": "Device SSH host key does not match",
           "failed_config_backup": "Configuration backup failed",
+          "device_format_unknown": "Device file in an unknown form",
+          "device_check_stale": "The device's own update check is not running",
+          "raid_degraded": "RAID array degraded",
+          "disk_warning": "Disk warning",
           "failed_backup": "Backup before the install failed",
           "failed_tool": "Investigation tool failed",
           "timeout": "Timed out",
@@ -1097,6 +1113,22 @@
     "problem_failed_config_backup": {
       "title": "Vördr: update problem on {node}",
       "description": "Configuration backup failed.\n\nNext step: Look at the proxy instance's log; without a fresh backup no firmware update starts."
+    },
+    "problem_device_format_unknown": {
+      "title": "Vördr: update problem on {node}",
+      "description": "Device file in an unknown form.\n\nNext step: Look in the instance's log which file it is; a firmware update of the device may have changed its form, which a newer Vördr release reads."
+    },
+    "problem_device_check_stale": {
+      "title": "Vördr: update problem on {node}",
+      "description": "The device's own update check is not running.\n\nNext step: Check in the device that its update check runs and reaches the update server (network, DNS, clock)."
+    },
+    "problem_raid_degraded": {
+      "title": "Vördr: update problem on {node}",
+      "description": "RAID array degraded.\n\nNext step: Look at the device's storage manager: check the backup, replace the failed disk and let the array rebuild."
+    },
+    "problem_disk_warning": {
+      "title": "Vördr: update problem on {node}",
+      "description": "Disk warning.\n\nNext step: Look at the disk's state in the device's storage manager and plan its replacement."
     },
     "problem_failed_backup": {
       "title": "Vördr: update problem on {node}",

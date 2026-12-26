@@ -302,15 +302,16 @@ func TestCodes(t *testing.T) {
 		}
 		seen[c] = true
 	}
-	if len(seen) != 35 {
-		t.Errorf("%d codes, design table has 35", len(seen))
+	if len(seen) != 39 {
+		t.Errorf("%d codes, design table has 39", len(seen))
 	}
 	for c, want := range map[Code]bool{CodeOK: false, CodeRejectedOutsideWindow: false, CodeRejectedInvalidJob: true,
 		CodeRejectedNotIdle: false, CodeRejectedLastRebootFailed: true, CodeRejectedInUse: false, CodeRejectedChanged: false,
 		CodeInterrupted: true, Code("made_up"): true, CodePrecheckVersionFlagged: true, CodePrecheckVersionTooNew: false,
 		CodePrecheckVettingUnavailable: true, CodePrecheckNotFromRegistry: true, CodePrecheckHashMismatch: true,
 		CodeFailedTargetAuth: true, CodeFailedTargetTLS: true,
-		CodeFailedTargetHostKey: true, CodeFailedConfigBackup: true, CodeFailedBackup: true} {
+		CodeFailedTargetHostKey: true, CodeFailedConfigBackup: true, CodeFailedBackup: true,
+		CodeDeviceFormatUnknown: true, CodeDeviceCheckStale: true, CodeRaidDegraded: true, CodeDiskWarning: true} {
 		if c.Problem() != want {
 			t.Errorf("%q.Problem() = %v, want %v", c, c.Problem(), want)
 		}

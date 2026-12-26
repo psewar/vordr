@@ -347,12 +347,48 @@ vordr-agent identity --config /etc/vordr/targets/nas-a.yaml       # Fingerabdruc
 ```
 
 Im Zielmodus lehnt `check-config` alles ab, was den Container statt das Gerät meinen würde: Installieren, Neustart,
-Selbst-Update, Apps, Pakete und andere Gesundheitsprüfungen als http. Alle Instanzen teilen die Binary des Containers:
+Selbst-Update (ausser für einen Agenten in einem Container auf seinem NAS, unten), Apps, Pakete und andere Gesundheitsprüfungen als http. Alle Instanzen teilen die Binary des Containers:
 Sie aktualisiert der gewöhnliche Agent des Containers (`vordr-agent.service` mit `agent_update`, eingerichtet mit
 `install-agent.sh`) per Selbst-Update, und nach seiner Bestätigung startet er die laufenden Instanzen neu.
 `install-agent.sh` tut dasselbe, wenn es die Binary von Hand ersetzt: Es prüft zuerst die Richtlinie jeder laufenden
 Instanz mit der neuen Binary und startet die Instanzen neu, sobald der neue Agent oben bleibt
 (Design [Stellvertreter 4.3](../design/proxy-agent.de.md#43-selbst-update-der-instanzen)).
+
+### Agent in einem Container auf einem NAS (ADR-0271)
+
+Ein NAS mit DSM bekommt einen eigenen Agenten in einem Container auf dem NAS, ohne Konto und ohne dessen Passwort
+([ADR-0271](../docs/adr/0271-an-agent-in-a-container-on-a-nas-reads-the-device-from-its-own-files.md)). Er liest, was
+DSMs eigene Jobs schreiben, aus schreibgeschützt eingehängten Ordnern; die Images der Container kommen über einen
+Allowlist-Proxy ([ADR-0272](../docs/adr/0272-container-images-through-an-allowlist-proxy-read-from-the-list-alone.md)),
+und der Agent aktualisiert sich selbst unter `vordr-agent supervise`
+([ADR-0273](../docs/adr/0273-an-agent-in-a-container-updates-itself-under-a-supervisor.md)). Alles liegt in
+`deploy/nas/`.
+
+1. Auf dem NAS ein Ordner für das Projekt (z. B. `/volume1/docker/vordr`) mit `compose.yaml`, `haproxy.cfg` und
+   `agent.yaml` (aus `agent.yaml.example`: Knoten, Leitstelle, Operator-Schlüssel). Ein leerer Ordner auf jedem Volume,
+   dessen freier Platz gemeldet werden soll (`/volume1/vordr`), und eine Zeile dafür in `compose.yaml` und
+   `storage.volumes`.
+2. Das Image, aus der Binary eines signierten Releases für die Architektur des NAS, in einem eigenen Ordner:
+
+   ```bash
+   docker build --build-arg BINARY=vordr-agent-linux-amd64 -f deploy/nas/Dockerfile -t vordr-agent-nas <Ordner>
+   ```
+
+   Anderswo gebaut, kommt es mit `docker save` und `docker load` aufs NAS. Es wird einmal gebraucht: Der Agent
+   aktualisiert sich in seinem Zustands-Volume selbst, und ein neueres Image bringt nur einen neuen Supervisor.
+3. Konfiguration prüfen und starten, im Ordner des Projekts, als root auf dem NAS:
+
+   ```bash
+   docker compose run --rm --entrypoint /usr/local/bin/vordr-agent agent check-config
+   docker compose up -d
+   docker compose logs agent        # "placed <Version>", dann der Fingerabdruck für vordr-hub approve
+   ```
+
+Die Container haben keine Capability, keinen veröffentlichten Port und eine schreibgeschützte Wurzel; nur der Proxy
+hält den Socket der Engine, in einem Netz allein mit dem Agenten. `check-config` lehnt für diesen Treiber ab, was das
+NAS ändern oder über diese Dateien hinaus lesen würde: Installation, Neustart, Konfigurationssicherung, eine Adresse
+oder Zugangsdaten, Apps, andere Gesundheitsprüfungen als http, Installationen von Images. Was die Dateien ergeben und
+was nicht: Design [Stellvertreter](../design/proxy-agent.de.md#41-agentyaml-einer-instanz).
 
 ## Agent-Releases signieren
 

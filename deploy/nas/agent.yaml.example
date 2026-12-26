@@ -1,0 +1,26 @@
+# agent.yaml of the agent in a container on a NAS with DSM (ADR-0271, ADR-0272, ADR-0273), next to compose.yaml.
+# Check it in the container: docker compose run --rm --entrypoint /usr/local/bin/vordr-agent agent check-config
+
+node: nas-example
+
+hub:
+  url: wss://vordr-hub.example:8443/v1/tunnel
+  public_key: "<base64 public key of the hub, from: vordr-hub key>"
+  # ca_file: /etc/vordr/hub-ca.pem   # mount it next to agent.yaml
+
+target:
+  driver: synology-dsm-files
+  root: /host                       # the device's files, mounted read-only by compose.yaml
+  # stale_hours: 72                 # DSM's own check older than this is device_check_stale; 24 to 720
+
+storage:
+  volumes:
+    - {id: volume1, path: /host/volume1}
+
+packages:
+  containers: true                  # the images of the containers on the NAS
+  container_engine: http://engine-proxy:2375   # through the allowlist proxy, never the socket (ADR-0272)
+
+agent_update:                       # under vordr-agent supervise, as on any host (ADR-0273)
+  enabled: true
+  public_key: "<base64 public key of the operator, from: vordr-release public-key>"

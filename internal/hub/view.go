@@ -161,11 +161,7 @@ func (s *Server) HostView(e Entry, now time.Time) wire.HostView {
 		if h := e.HeldRelease; h != nil {
 			v.HeldRelease = h.To
 		}
-		for _, src := range rep.Sources {
-			if src.State == protocol.SourceCheckFailed && failedCode == "" {
-				failedCode = src.Code
-			}
-		}
+		failedCode = checkFailedCode(*rep)
 		if r := rep.Reboot; r != nil && len(r.Checked) > 0 {
 			required := r.Required
 			v.Reboot = wire.RebootView{Required: &required, Reason: r.Reason, Packages: r.Packages, Checked: r.Checked,
@@ -582,4 +578,22 @@ func (s *Server) Resolve(node, cmd string) (protocol.Verb, string, AdminCode) {
 		return "", "", AdminNotAllowed
 	}
 	return verb, scope, AdminOK
+}
+
+// checkFailedCode: the code a failed check shows, the first source's - but a disk or an array of an appliance
+// (ADR-0271) goes before a source whose updates could not be read, whatever the order.
+func checkFailedCode(rep wire.Report) protocol.Code {
+	var first protocol.Code
+	for _, s := range rep.Sources {
+		if s.State != protocol.SourceCheckFailed {
+			continue
+		}
+		if s.Source == source.DeviceHealth && (s.Code == protocol.CodeRaidDegraded || s.Code == protocol.CodeDiskWarning) {
+			return s.Code
+		}
+		if first == "" {
+			first = s.Code
+		}
+	}
+	return first
 }

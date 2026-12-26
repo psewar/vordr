@@ -79,7 +79,7 @@ devices and would thus be the central server with remote execution that Vördr r
 node: <name>                       # device name, as it should appear in HA
 hub: {url: ..., public_key: ...}
 target:
-  driver: synology-dsm             # built: synology-dsm, pfsense; more per device class
+  driver: synology-dsm             # built: synology-dsm, pfsense, synology-dsm-files; more per device class
   address: https://<address>:5001  # the driver connects there; the HTTP host is this address
   # TLS exactly one of the two, never "do not verify":
   server_name: <name>              # certificate for this name (also as SNI), system roots or ca_file
@@ -147,6 +147,62 @@ health:
   ([ADR-0198](../docs/adr/0198-the-firewall-root-job-names-only-real-package-updates-with-their-versions.md)); those
   of an earlier root job without `updates_format` give the packages without a version. `self_update: off`. Backup:
   `config.xml` (XML header, root `<pfsense>`, at least 1 KB).
+- **NAS on itself (synology-dsm-files,
+  [ADR-0271](../docs/adr/0271-an-agent-in-a-container-on-a-nas-reads-the-device-from-its-own-files.md)):** the
+  instance runs in an unprivileged container on the NAS and reads what DSM's own jobs write, from folders mounted
+  read-only below `root`. No account, no address, nothing over the network to the device:
+
+  ```yaml
+  target:
+    driver: synology-dsm-files
+    root: /host                    # where the device's folders are mounted, read-only
+    stale_hours: 72                # default; 24 to 720
+  storage:
+    volumes:                       # optional: a folder on each volume, mounted into the container
+      - {id: volume1, path: /host/volume1}
+  ```
+
+  | Read below `root` | Gives |
+  |---|---|
+  | `etc.defaults/VERSION` | the installed DSM, as `<version>-<build> Update <n>` |
+  | `var/update/check_result/update` | an offer "DSM" when DSM's own check found one that is not installed yet; `security` from its type |
+  | `run/synopkg/pkglist/installed.enu` | the installed versions; when the package center's window wrote it, one offer `package <name>` per upgrade it offers, every source, and how many packages update themselves |
+  | `run/synopkg/pkglist/synoserver.filtered.enu`, `otherserver.filtered.enu` | the versions the vendor's server and the other sources offer: where the full list does not decide, an offer per installed package with a newer stable version |
+  | `var/cache/synopkg/notification/autoupgrade.syno` | the daily check of the vendor's packages: an offer the list above does not have yet, left out once the list shows its version or a newer one installed |
+  | `usr/syno/etc/update.conf` | fact `dsm_autoupdate_type`; `self_update` stays unknown, the file does not say plainly whether DSM installs |
+  | `run/synostorage/disks/<disk>/` | `disk_warning` when a state of the storage manager is not `normal`; the temperature as a fact, of up to 56 disks |
+  | `/proc/mdstat` (the kernel's) | `raid_degraded` when a data array or a cache misses a member or has one with a disk error (`E`); the system arrays `md0` and `md1`, spread over every slot, do not count |
+
+  An offer is what DSM offers; the driver compares versions only to leave out what is installed by now, and where
+  the source lists decide. A file of the updates in an unknown form ends their check with
+  `device_format_unknown` and the file's name. DSM's check older than `stale_hours`, or one that did not reach the
+  update server, is `device_check_stale`. The package center's list is a cache of the last query of it, with the fields
+  that caller asked for; only the package center's own window asks for the upgrades (then every package has
+  `available_operation`). Where it has none, or is older than the source lists, the source lists decide: per installed
+  package the newest stable version newer than the installed one, compared by the dotted number groups and the build
+  (another form is counted in `packages_uncompared`, not compared). What decides older than `stale_hours`, or nothing
+  at all: the fact `sources_unchecked: true` says that updates from other sources are not known. Disks, arrays and the age of DSM's check form the report's source `device-health`, `check_failed` with the
+  most urgent code (`raid_degraded`, then `disk_warning`, then `device_format_unknown` for a file of these, then
+  `device_check_stale`), also beside a failed check of the updates; the hub counts the updates without
+  it, so they stay known beside a problem of the device. There is no configuration backup:
+  `check-config` refuses `config_backup` and `install`, an address, credentials and certificate, and `storage.volumes`
+  without `path`; the container's own root and `/boot` are not reported, and a volume below `root` is reported by the
+  device's own path (`/host/volume1` as `/volume1`).
+
+  The images of the containers on the NAS come through an allowlist proxy beside the instance
+  ([ADR-0272](../docs/adr/0272-container-images-through-an-allowlist-proxy-read-from-the-list-alone.md)): it holds the
+  engine's socket and lets through the list of the running containers and an image's inspect by its id, nothing else
+  (`deploy/nas/haproxy.cfg`). The instance reads the images from these two alone:
+
+  ```yaml
+  packages:
+    containers: true
+    container_engine: http://engine-proxy:2375   # the proxy on the internal network; never the socket
+  ```
+
+  The inventory then holds the device's images alone; `check-config` refuses `detect`, `locations` and package updates
+  with it, image installs and `docker` health checks. The packages inside the images stay unknown, and an image whose
+  tag was moved since its container started counts as skipped.
 - **Facts** come from the driver: product and firmware as `os`, the driver as `os_id`, model, update channel, whether
   the device updates itself, time and checksum of the last configuration backup. The hello names `os` and
   `os_version` as the device answered at the instance's start; each check the device answers names them again among
@@ -210,6 +266,14 @@ packages) fetches new releases. The instances have `agent_update` off.
   - If an instance does not come back, the install fails and names it.
 - Without this step an instance would keep running with the replaced file until its next start, and HA would show an
   agent update for it permanently.
+- The exception is an instance in a container of its own on its device (`synology-dsm-files`,
+  [ADR-0273](../docs/adr/0273-an-agent-in-a-container-updates-itself-under-a-supervisor.md)): it shares no binary and
+  updates itself. `vordr-agent supervise` is the container's first process; it puts the image's binary into the state
+  volume unless a newer release is there (a hand build in place gives way to another image), starts it, starts it again 5 s after it ends and reaps what ends. The update
+  then runs as on any Linux host: smoke test, update guard (here a process of its own session, which goes to the
+  supervisor once the agent ends), swap, end; the supervisor starts the new binary. The guard's restart is `SIGUSR1` to
+  the supervisor, which ends the agent. When the container restarts before the update is confirmed, the supervisor
+  starts the guard again. A binary in place that does not answer for its version in time stays. Outside the supervisor such an instance gets no self-update.
 
 ### 4.4 Configuration backup (ADR-0090)
 

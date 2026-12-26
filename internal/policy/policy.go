@@ -153,10 +153,26 @@ type Target struct {
 	HostKey string `yaml:"host_key"`
 	// Credentials: KEY=value lines for the driver (written from the secret store), readable by the instance only.
 	Credentials string `yaml:"credentials"`
+	// Root: for FileDrivers, the folder where the device's own files are mounted, read-only (ADR-0271). Such an
+	// instance runs on the device, in a container, and has no address, credentials or certificate.
+	Root string `yaml:"root"`
+	// StaleHours: for FileDrivers, how old the device's own update check may be before it counts as stopped
+	// (device_check_stale), and the package center's list before its other sources count as unchecked.
+	StaleHours int `yaml:"stale_hours"`
 }
 
 // TargetDrivers are the appliances an instance can speak for.
-var TargetDrivers = []string{"synology-dsm", "pfsense"}
+var TargetDrivers = []string{"synology-dsm", "pfsense", "synology-dsm-files"}
+
+// FileDrivers read their appliance from its own files below target.root instead of over the network (ADR-0271).
+var FileDrivers = []string{"synology-dsm-files"}
+
+// Bounds of target.stale_hours: the device checks daily, so less than a day would call a working check stale.
+const (
+	defaultStaleHours = 72
+	minStaleHours     = 24
+	maxStaleHours     = 720
+)
 
 // SSHDrivers reach their appliance over SSH (the system's OpenSSH client, ADR-0094); all others over HTTPS.
 var SSHDrivers = []string{"pfsense"}
@@ -217,6 +233,10 @@ type Packages struct {
 	// with outdated - ask their registries, anonymously, whether a tag was rebuilt or a newer tag of the same form
 	// exists (ADR-0113). Default off: it is new network traffic from the host. Only reported, never updated.
 	Containers bool `yaml:"containers"`
+	// ContainerEngine: where the images are read instead of the engine's socket - an allowlist proxy that lets
+	// through the container list and the image inspect only, http://<name>:<port> on a network of the agent's
+	// container (ADR-0272). Only for an instance that reads its appliance's files, which never holds the socket.
+	ContainerEngine string `yaml:"container_engine"`
 }
 
 // Matches reports whether a location id is named by one of the patterns (an id, or one with "*").
@@ -557,11 +577,28 @@ func (c *Config) applyDefaults() {
 	if c.GuestBackup != nil && c.GuestBackup.TimeoutMin == 0 {
 		c.GuestBackup.TimeoutMin = defaultTimeoutMin
 	}
+	if c.Target.FromFiles() && p.Containers {
+		// On its appliance the inventory holds the appliance's images alone (ADR-0272): nothing of the container's.
+		on, off := true, false
+		if p.Inventory == nil {
+			p.Inventory = &on
+		}
+		if p.Detect == nil {
+			p.Detect = &off
+		}
+	}
 	if c.Target != nil {
 		// An instance reports on its appliance, not on the container it runs in: no local packages unless asked.
 		if p.Inventory == nil {
 			off := false
 			p.Inventory = &off
+		}
+		if c.Target.FromFiles() {
+			// It cannot export the configuration (ADR-0271): no backup section, and check-config refuses one.
+			if c.Target.StaleHours == 0 {
+				c.Target.StaleHours = defaultStaleHours
+			}
+			return
 		}
 		if c.ConfigBackup == nil {
 			c.ConfigBackup = &ConfigBackup{}
@@ -574,6 +611,9 @@ func (c *Config) applyDefaults() {
 		}
 	}
 }
+
+// FromFiles reports whether the driver reads its appliance from files below Root (FileDrivers, ADR-0271).
+func (t *Target) FromFiles() bool { return t != nil && slices.Contains(FileDrivers, t.Driver) }
 
 var (
 	nodePattern    = regexp.MustCompile(`^[a-z0-9][a-z0-9.-]{0,62}$`)
@@ -799,6 +839,23 @@ func (c *Config) Validate() []Issue {
 	if h := c.Packages.OutdatedHours; h < minOutdatedHours || h > maxOutdatedHoursValue {
 		add("packages.outdated_hours", "must be between %d and %d", minOutdatedHours, maxOutdatedHoursValue)
 	}
+	if e := c.Packages.ContainerEngine; e != "" || (c.Target.FromFiles() && c.Packages.Containers) {
+		u, err := url.Parse(e)
+		switch {
+		case !c.Target.FromFiles():
+			add("packages.container_engine", "only for an instance that reads its device's files (%s); any other "+
+				"host reads the engine's socket", strings.Join(FileDrivers, ", "))
+		case e == "":
+			add("packages.container_engine", "is required with packages.containers: the images are read through an "+
+				"allowlist proxy, never the engine's socket (ADR-0272)")
+		case !c.Packages.Containers:
+			add("packages.container_engine", "only with packages.containers: true")
+		case err != nil || u.Scheme != "http" || u.Hostname() == "" || u.Port() == "" || u.User != nil ||
+			(u.Path != "" && u.Path != "/") || u.RawQuery != "" || u.Fragment != "":
+			add("packages.container_engine", "must be http://<name>:<port> without a path: the proxy on the internal "+
+				"network of the agent's container")
+		}
+	}
 	if c.Packages.Containers {
 		switch {
 		case goos == "windows":
@@ -961,6 +1018,13 @@ func (c *Config) validateTarget() []Issue {
 	if !slices.Contains(TargetDrivers, t.Driver) {
 		add("target.driver", "%q is unknown (%s)", t.Driver, strings.Join(TargetDrivers, ", "))
 	}
+	if t.FromFiles() {
+		return append(out, c.validateFileTarget()...)
+	}
+	if t.Root != "" || t.StaleHours != 0 {
+		add("target", "root and stale_hours are for drivers that read the device's files (%s)",
+			strings.Join(FileDrivers, ", "))
+	}
 	if slices.Contains(SSHDrivers, t.Driver) {
 		// SSH: the user is part of the address, and the host key is the only way of trust (ADR-0094).
 		u, err := url.Parse(t.Address)
@@ -1020,23 +1084,83 @@ func (c *Config) validateTarget() []Issue {
 		add("install.allowed_scopes", "an appliance installs what its own updater offers: allowed_scopes [all] "+
 			"(ADR-0205)")
 	}
+	if len(c.Storage.Volumes) > 0 || len(c.Storage.Folders) > 0 {
+		add("storage", "an instance speaks for an appliance, not for the host it runs on; that host's own agent "+
+			"reports its space (ADR-0237)")
+	}
+	return append(out, c.validateInstance()...)
+}
+
+// validateFileTarget: an instance that runs on its appliance, in a container, and reads the device from its own files
+// below root (ADR-0271). It reports only, and nothing in it reaches the device over the network.
+func (c *Config) validateFileTarget() []Issue {
+	var out []Issue
+	add := func(field, format string, a ...any) { out = append(out, Issue{field, fmt.Sprintf(format, a...)}) }
+	t := c.Target
+	switch fi, err := os.Stat(t.Root); {
+	case t.Root == "":
+		add("target.root", "is required: the folder where the device's files are mounted (ADR-0271)")
+	case !filepath.IsAbs(t.Root):
+		add("target.root", "must be an absolute path")
+	case err != nil || !fi.IsDir():
+		add("target.root", "%s is not a folder", t.Root)
+	}
+	if t.Address != "" || t.ServerName != "" || t.CAFile != "" || t.Fingerprint != "" || t.HostKey != "" ||
+		t.Credentials != "" {
+		add("target", "%s reads the device's files below root: leave out address, server_name, ca_file, fingerprint, "+
+			"host_key and credentials", t.Driver)
+	}
+	if t.StaleHours < minStaleHours || t.StaleHours > maxStaleHours {
+		add("target.stale_hours", "must be between %d and %d", minStaleHours, maxStaleHours)
+	}
+	if c.ConfigBackup != nil {
+		add("config_backup", "%s cannot export the device's configuration; leave config_backup out", t.Driver)
+	}
+	if len(c.Install.AllowedScopes) > 0 {
+		add("install", "%s reports only (ADR-0271) - leave install out", t.Driver)
+	}
+	// Its own volumes are the container's; only the device's volumes, mounted into it, mean something.
+	for i, v := range c.Storage.Volumes {
+		if v.Path == "" {
+			add(fmt.Sprintf("storage.volumes[%d].path", i), "is required for %s: a folder on the device's volume, "+
+				"mounted into the container", t.Driver)
+		}
+	}
+	if len(c.Storage.Folders) > 0 {
+		add("storage.folders", "%s reports the device's volumes only", t.Driver)
+	}
+	return append(out, c.validateInstance()...)
+}
+
+// validateInstance: what every instance must leave out, whatever its driver.
+func (c *Config) validateInstance() []Issue {
+	var out []Issue
+	add := func(field, format string, a ...any) { out = append(out, Issue{field, fmt.Sprintf(format, a...)}) }
 	if c.Install.Auto != AutoOff {
 		add("install.auto", "an appliance is never updated automatically (ADR-0089)")
 	}
 	if c.Reboot.Allowed {
 		add("reboot.allowed", "an instance does not reboot; a firmware update restarts its appliance itself")
 	}
-	if len(c.Storage.Volumes) > 0 || len(c.Storage.Folders) > 0 {
-		add("storage", "an instance speaks for an appliance, not for the host it runs on; that host's own agent "+
-			"reports its space (ADR-0237)")
-	}
-	if c.AgentUpdate.Enabled {
+	// An instance on its device runs alone in its container, under vordr-agent supervise, and updates itself there
+	// (ADR-0273); the others share the binary of the host's agent, which updates it.
+	if c.AgentUpdate.Enabled && !c.Target.FromFiles() {
 		add("agent_update", "instances share the container's binary; the container's own agent updates it (design 4.3)")
 	}
 	if len(c.Apps) > 0 {
 		add("apps", "an instance has no apps; they would be the container's")
 	}
-	if c.Packages.InventoryOn() {
+	switch p := c.Packages; {
+	case c.Target.FromFiles() && p.Containers:
+		// The inventory of an instance on its appliance holds the appliance's images alone (ADR-0272).
+		if p.DetectOn() {
+			add("packages.detect", "the inventory holds the device's images only - leave detect out")
+		}
+		if len(p.Locations) > 0 || len(p.Update) > 0 || len(p.AllowScripts) > 0 || len(p.AllowSdist) > 0 {
+			add("packages", "the inventory holds the device's images only - leave locations, update, allow_scripts "+
+				"and allow_sdist out")
+		}
+	case p.InventoryOn():
 		add("packages.inventory", "an instance reports its appliance, not the container's packages - leave it out")
 	}
 	for i, h := range c.Health {

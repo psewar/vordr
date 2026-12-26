@@ -12,6 +12,7 @@ import (
 	"strings"
 	"syscall"
 
+	"github.com/psewar/vordr/internal/agent"
 	"github.com/psewar/vordr/internal/runner"
 )
 
@@ -22,6 +23,10 @@ const agentUnit = "vordr-agent.service"
 // TimeoutStopSec (30 min), so its main process gets SIGKILL first, as a crash would end it; a unit that has failed in
 // the meantime is reset, so that the start is not refused.
 func restartAgent(ctx context.Context) error {
+	// Under vordr-agent supervise (ADR-0273) the supervisor ends the agent and starts the binary now in place.
+	if asked, err := agent.AskSupervisorToRestart(); asked {
+		return err
+	}
 	r := runner.Exec{}
 	res := r.Run(ctx, nil, "systemctl", "show", "--property=MainPID", "--value", agentUnit)
 	if !res.Ran() || res.ExitCode != 0 {

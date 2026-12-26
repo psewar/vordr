@@ -19,7 +19,7 @@ func storage(cfgPath string, out io.Writer) int {
 	if !ok {
 		return 2
 	}
-	if cfg.Target != nil {
+	if cfg.Target != nil && !cfg.Target.FromFiles() { // one in a container on its device reports its volumes (ADR-0271)
 		fmt.Fprintln(os.Stderr, "storage: this agent.yaml is of an instance for an appliance (target), which reports no "+
 			"space; take the agent.yaml of the host's own agent")
 		return 2

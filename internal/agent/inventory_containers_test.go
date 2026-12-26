@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
@@ -146,5 +147,38 @@ func TestImagesComparedOnTheirOwnSchedule(t *testing.T) {
 	if again.Packages[1].CompareFailed != inventory.CompareTagListTooLong || again.OutdatedFailed != 1 ||
 		again.Packages[0].CompareFailed != "" {
 		t.Errorf("why, from the cache: %+v", again)
+	}
+}
+
+// An instance on a NAS reads the images through the allowlist proxy (ADR-0272): the location names the proxy, and
+// nothing inside a container is read, even for a hub that asks for the images' contents.
+func TestInventoryThroughTheProxy(t *testing.T) {
+	id, img := strings.Repeat("a", 64), "sha256:"+strings.Repeat("1", 64)
+	var asked []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		asked = append(asked, r.URL.Path)
+		switch r.URL.Path {
+		case "/containers/json":
+			_ = json.NewEncoder(w).Encode([]map[string]any{{"Id": id, "Names": []string{"/db"},
+				"Image": "postgres:16", "ImageID": img}})
+		case "/images/" + img + "/json":
+			_ = json.NewEncoder(w).Encode(map[string]any{"RepoDigests": []string{"postgres@sha256:" +
+				strings.Repeat("9", 64)}, "Created": "2026-10-01T00:00:00Z", "Os": "linux", "Architecture": "amd64"})
+		default:
+			w.WriteHeader(http.StatusForbidden)
+		}
+	}))
+	defer srv.Close()
+	root := t.TempDir()
+	cfg := parsePolicy(t, "target: {driver: synology-dsm-files, root: "+root+"}\n"+
+		"packages: {outdated: false, containers: true, container_engine: \""+srv.URL+"\"}")
+	inv := Inventory(cfg, t.TempDir(), "test", nil, time.Now)(context.Background(),
+		Wants{Containers: true, ImageContents: true})
+	if len(inv.Locations) != 1 || inv.Locations[0].Path != srv.URL || inv.Locations[0].Code != "" ||
+		len(inv.Locations[0].Packages) != 1 || inv.Locations[0].Packages[0].OS != nil {
+		t.Fatalf("through the proxy: %+v", inv.Locations)
+	}
+	if !slices.Equal(asked, []string{"/containers/json", "/images/" + img + "/json"}) {
+		t.Errorf("asked the proxy for %q", asked)
 	}
 }

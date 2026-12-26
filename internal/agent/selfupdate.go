@@ -58,6 +58,10 @@ func NewSelfUpdate(cfg policy.Config, cfgPath string) (*SelfUpdate, string) {
 	if !cfg.AgentUpdate.Enabled {
 		return nil, "agent_update.enabled is false"
 	}
+	// An instance outside its container shares the binary of the host's agent, which updates it (ADR-0273).
+	if cfg.Target != nil && !Supervised() {
+		return nil, "an instance updates itself only in its container, under vordr-agent supervise"
+	}
 	if why := selfUpdatePlatform(); why != "" {
 		return nil, why
 	}

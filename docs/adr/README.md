@@ -304,4 +304,7 @@ Generated from the files by `python3 docs/adr/check_index.py --write`. `build.sh
 | [0268](0268-a-powershell-script-microsoft-signed-is-known-by-its-signature.md) | A PowerShell script Microsoft signed is known by its signature | accepted | 2026-12-23 |
 | [0269](0269-the-signature-of-a-script-powershell-7-read-without-a-mark-counts.md) | The signature of a script that PowerShell 7 read without a mark counts | accepted | 2026-12-24 |
 | [0270](0270-matches-nobody-can-tell-apart-are-known-until-another-one-comes.md) | Matches nobody can tell apart are known until another one comes | accepted | 2026-12-24 |
+| [0271](0271-an-agent-in-a-container-on-a-nas-reads-the-device-from-its-own-files.md) | An agent in a container on a NAS reads the device from its own files | proposed | 2026-12-23 |
+| [0272](0272-container-images-through-an-allowlist-proxy-read-from-the-list-alone.md) | Container images through an allowlist proxy, read from the list alone | proposed | 2026-12-23 |
+| [0273](0273-an-agent-in-a-container-updates-itself-under-a-supervisor.md) | An agent in a container updates itself under a supervisor | proposed | 2026-12-23 |
 <!-- adr-index:end -->

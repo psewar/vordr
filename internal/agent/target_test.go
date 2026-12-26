@@ -2,8 +2,10 @@ package agent
 
 import (
 	"context"
+	"fmt"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -227,9 +229,13 @@ func TestTargetCheckIsRepeatedBeforeItIsReported(t *testing.T) {
 			if fw.Code != tc.wantCode || fw.Detail != tc.wantDetail || (tc.wantCode == "") != (fw.State == protocol.SourceUpToDate) {
 				t.Errorf("report: state %s code %q detail %q", fw.State, fw.Code, fw.Detail)
 			}
-			if d.asked != tc.wantAsked || !slices.Equal(pauses, tc.wantPauses) || logged != len(tc.wantPauses) {
-				t.Errorf("asked %d times with pauses %v, %d logged; want %d, %v", d.asked, pauses, logged, tc.wantAsked,
-					tc.wantPauses)
+			wantLogged := len(tc.wantPauses) // each repetition, and at the end the failed check and the backup not taken
+			if tc.wantCode != "" {
+				wantLogged += 2
+			}
+			if d.asked != tc.wantAsked || !slices.Equal(pauses, tc.wantPauses) || logged != wantLogged {
+				t.Errorf("asked %d times with pauses %v, %d logged; want %d, %v, %d", d.asked, pauses, logged, tc.wantAsked,
+					tc.wantPauses, wantLogged)
 			}
 		})
 	}
@@ -288,5 +294,61 @@ func TestTargetCheckNamesTheSystem(t *testing.T) {
 	if fw, _ = reportOf(t, c.Check(context.Background())); fw.Facts[source.FactOS] != "" ||
 		fw.Facts[source.FactOSVersion] != "" {
 		t.Fatalf("a check without an answer names a system: %v", fw.Facts)
+	}
+}
+
+// A driver that reads the device's own files (ADR-0271) exports no configuration: no backup report, and the state
+// of the device itself as a source of its own, a finding as check_failed with its code.
+func TestTargetCheckerDeviceHealth(t *testing.T) {
+	d := &stubDriver{status: target.Status{Product: "Synology DSM", Installed: "7.9.9-99999",
+		Health: &target.Health{Facts: map[string]string{"raid_arrays": "1"}}}}
+	clock := func() time.Time { return time.Unix(1700000000, 0).UTC() }
+	c := quickChecker(d, target.Store{}, 0, clock, nil)
+	r := c.Check(context.Background())
+	if len(r.Sources) != 2 || r.Sources[1].Source != source.DeviceHealth || d.exports != 0 {
+		t.Fatalf("report: %+v, exports %d", r, d.exports)
+	}
+	if h := r.Sources[1]; h.State != protocol.SourceUpToDate || h.Code != "" || h.Facts["raid_arrays"] != "1" {
+		t.Fatalf("healthy device: %+v", h)
+	}
+	d.status.Health = &target.Health{Code: protocol.CodeRaidDegraded, Detail: "array md2: 2 of 3 members",
+		Facts: map[string]string{}}
+	r = c.Check(context.Background())
+	if h := r.Sources[1]; h.State != protocol.SourceCheckFailed || h.Code != protocol.CodeRaidDegraded ||
+		h.Detail == "" || !h.Code.Problem() {
+		t.Fatalf("degraded array: %+v", h)
+	}
+	if miss := hub.ReportNotTaken(r); miss != nil {
+		t.Errorf("the hub does not take %v of %+v", miss, r)
+	}
+	// A failed check of the updates keeps the health the driver read beside it, and the log names what failed.
+	d.check = target.Result{Code: protocol.CodeDeviceFormatUnknown, Detail: "etc.defaults/VERSION: missing"}
+	var logged []string
+	c.logf = func(format string, args ...any) { logged = append(logged, fmt.Sprintf(format, args...)) }
+	r = c.Check(context.Background())
+	if len(r.Sources) != 2 || r.Sources[0].Code != protocol.CodeDeviceFormatUnknown ||
+		r.Sources[1].Code != protocol.CodeRaidDegraded {
+		t.Fatalf("failed check: %+v", r)
+	}
+	if l := strings.Join(logged, "\n"); !strings.Contains(l, "etc.defaults/VERSION") || !strings.Contains(l, "array md2") {
+		t.Errorf("log: %q", l)
+	}
+	d.status.Health = nil // a driver that reads none
+	if r = c.Check(context.Background()); len(r.Sources) != 1 {
+		t.Fatalf("no health read: %+v", r)
+	}
+}
+
+// The firmware's version stands in for an offer's own only where the offer is the firmware's.
+func TestTargetCheckerUnknownInstalledVersion(t *testing.T) {
+	d := &stubDriver{status: target.Status{Product: "Synology DSM", Installed: "7.9.9-99999", Offers: []target.Offer{
+		{Name: "DSM", Version: "8.0.0-10000"}, {Name: "package ExampleSync", Version: "4.0.3-0051", FromUnknown: true}}}}
+	r := quickChecker(d, target.Store{}, 0, time.Now, nil).Check(context.Background())
+	p := r.Sources[0].Packages
+	if len(p) != 2 || p[0].From != "7.9.9-99999" || p[1].From != "" {
+		t.Fatalf("%+v", p)
+	}
+	if miss := hub.ReportNotTaken(r); miss != nil {
+		t.Errorf("the hub does not take %v of %+v", miss, r)
 	}
 }

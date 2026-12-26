@@ -54,6 +54,9 @@ func Inventory(full policy.Config, stateDir, version string, logger *log.Logger,
 	var imgs *imagesCache
 	if cfg.Containers {
 		engine = images.NewEngine(containerSocket)
+		if cfg.ContainerEngine != "" { // through the allowlist proxy, list only (ADR-0272)
+			engine = images.NewProxiedEngine(cfg.ContainerEngine)
+		}
 		imgs = &imagesCache{reg: images.NewRegistry(filepath.Join(stateDir, imageCacheFile)), log: logger,
 			file: answersFile{path: keptIn(stateDir, imageAnswersFile), settings: imgSettings}}
 	}
@@ -88,7 +91,7 @@ func Inventory(full policy.Config, stateDir, version string, logger *log.Logger,
 		}
 		if w.Containers && cfg.Containers {
 			running, code := engine.Running(ctx)
-			loc := images.Location(running, code, engine.Socket)
+			loc := images.Location(running, code, engine.Where())
 			imgs.apply(ctx, &loc, running, now(), cfg.MinAge(), every, cfg.OutdatedOn(), contentsFor(w, engine))
 			if len(full.Install.ImagePatterns()) > 0 { // which services the button can move (ADR-0119)
 				images.MarkUpdatable(&loc, running, allowed, engine.Movable(ctx))
@@ -111,7 +114,7 @@ type Wants struct {
 // contentsFor: what reads the packages inside the images - only for a hub that asked for them (ADR-0120); nil, and
 // nothing read, otherwise.
 func contentsFor(w Wants, engine images.Engine) func(context.Context, string) inventory.ImageOS {
-	if !w.ImageContents {
+	if !w.ImageContents || engine.ListOnly { // through the proxy nothing inside a container is read (ADR-0272)
 		return nil
 	}
 	return engine.Contents

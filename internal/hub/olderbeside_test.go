@@ -151,3 +151,48 @@ func TestOlderCopiesOfAnAgentAreBounded(t *testing.T) {
 		}
 	}
 }
+
+// An appliance's own state (ADR-0271) is a problem with its code, but the updates it offers stay known beside it.
+func TestDeviceHealthKeepsTheUpdatesKnown(t *testing.T) {
+	f := windowsFixture(t)
+	report := func(health protocol.Code) wire.Report {
+		fw := source.Report{Source: "synology-dsm-files", State: protocol.SourceUpdatesAvailable, Pending: 2,
+			CheckedAt: f.now, Packages: []source.Package{{Name: "DSM", From: "7.2.1-69057", To: "7.2.1-69059"},
+				{Name: "package ExampleSync", From: "4.0.2-0050", To: "4.0.3-0051"}}}
+		h := source.Report{Source: source.DeviceHealth, State: protocol.SourceUpToDate, CheckedAt: f.now}
+		if health != "" {
+			h.State, h.Code, h.Detail = protocol.SourceCheckFailed, health, "array md2: 2 of 3 members"
+		}
+		return wire.Report{T: wire.TReport, CheckedAt: f.now, Sources: []source.Report{fw, h}}
+	}
+	_ = f.srv.Reg.SetReport("pc", report(""))
+	if v := f.view(t, "pc", f.now); v.Pending == nil || *v.Pending != 2 || v.Problem != nil {
+		t.Fatalf("healthy device: pending %v problem %+v", v.Pending, v.Problem)
+	}
+	_ = f.srv.Reg.SetReport("pc", report(protocol.CodeRaidDegraded))
+	v := f.view(t, "pc", f.now)
+	if v.Pending == nil || *v.Pending != 2 || v.System == nil || len(v.System.Packages) != 2 {
+		t.Fatalf("degraded array hides the updates: pending %v system %+v", v.Pending, v.System)
+	}
+	if v.Problem == nil || v.Problem.Reason != ReasonCheckFailed || v.Problem.CheckFailedCode != protocol.CodeRaidDegraded {
+		t.Fatalf("problem: %+v", v.Problem)
+	}
+}
+
+// A disk or an array goes before a source whose updates could not be read; its other findings do not.
+func TestDeviceHealthCodeComesFirst(t *testing.T) {
+	fw := source.Report{Source: "synology-dsm-files", State: protocol.SourceCheckFailed, Code: protocol.CodeDeviceFormatUnknown}
+	for health, want := range map[protocol.Code]protocol.Code{
+		protocol.CodeRaidDegraded:     protocol.CodeRaidDegraded,
+		protocol.CodeDiskWarning:      protocol.CodeDiskWarning,
+		protocol.CodeDeviceCheckStale: protocol.CodeDeviceFormatUnknown,
+	} {
+		h := source.Report{Source: source.DeviceHealth, State: protocol.SourceCheckFailed, Code: health}
+		if got := checkFailedCode(wire.Report{Sources: []source.Report{fw, h}}); got != want {
+			t.Errorf("%s: %s, want %s", health, got, want)
+		}
+	}
+	if got := checkFailedCode(wire.Report{Sources: []source.Report{{State: protocol.SourceUpToDate}}}); got != "" {
+		t.Errorf("nothing failed: %s", got)
+	}
+}
