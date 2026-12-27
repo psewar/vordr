@@ -199,6 +199,17 @@ func installService(path, reason string) int {
 		fmt.Fprintln(os.Stderr, err)
 		return 2
 	}
+	// The recovery runs as LocalSystem: its programs by their full path (ADR-0284).
+	cmdExe, err := systemProgram("cmd.exe")
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "install-service: %v - nothing changed\n", err)
+		return 2
+	}
+	scExe, err := systemProgram("sc.exe")
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "install-service: %v - nothing changed\n", err)
+		return 2
+	}
 	m, err := mgr.Connect()
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "install-service: service manager: %v - nothing changed\n", err)
@@ -271,11 +282,11 @@ func installService(path, reason string) int {
 	}
 	rollback := filepath.Join(dir, "rollback.cmd")
 	marker := filepath.Join(cfg.StateDir, "update.json")
-	steps = append(steps, rollbackStep(rollback, exe, marker))
+	steps = append(steps, rollbackStep(rollback, exe, marker, scExe))
 	if _, err := os.Stat(marker); err == nil {
 		steps = append(steps, markerStep(marker))
 	}
-	recoveryCommand := `cmd.exe /c "` + rollback + `"`
+	recoveryCommand := recoveryCommand(cmdExe, rollback)
 	if plan.action != configSame {
 		steps = append(steps, configStep(abs, target, plan, reason, cfg.StateDir))
 	}
@@ -533,21 +544,26 @@ func startAfterStop(context.Context) error {
 	return startService(s)
 }
 
+// recoveryCommand: what the service manager runs as the third recovery action.
+func recoveryCommand(cmdExe, rollback string) string {
+	return windows.EscapeArg(cmdExe) + ` /c "` + rollback + `"`
+}
+
 // rollbackScript is rollback.cmd, the counterpart of rollback.sh on Linux (ADR-0084): only while a self-update is
 // pending (its marker exists) and the previous binary is kept, it puts that one back. Then it starts the agent, the
-// third restart it replaces; an agent back on the old binary reports the failed update.
-func rollbackScript(exe, marker string) string {
+// third restart it replaces; an agent back on the old binary reports the failed update. sc is the full path of sc.exe.
+func rollbackScript(exe, marker, sc string) string {
 	return strings.Join([]string{
 		"@echo off",
 		"rem Vordr: third recovery action of the service " + serviceName + ", written by install-service.",
 		"rem While a self-update is pending, put the previous binary back; then start the agent again.",
 		fmt.Sprintf(`if exist "%s" if exist "%s.old" move /y "%s.old" "%s" >nul`, marker, exe, exe, exe),
-		"sc start " + serviceName + " >nul",
+		`"` + sc + `" start ` + serviceName + " >nul",
 	}, "\r\n") + "\r\n"
 }
 
 // rollbackStep writes rollback.cmd next to the binary; the undo puts back what was there before.
-func rollbackStep(path, exe, marker string) step {
+func rollbackStep(path, exe, marker, sc string) step {
 	var before []byte
 	existed := false
 	return step{what: "rollback " + path + " for a self-update that does not start",
@@ -562,7 +578,7 @@ func rollbackStep(path, exe, marker string) step {
 			case !errors.Is(err, fs.ErrNotExist):
 				return err
 			}
-			return os.WriteFile(path, []byte(rollbackScript(exe, marker)), 0o644)
+			return os.WriteFile(path, []byte(rollbackScript(exe, marker, sc)), 0o644)
 		},
 		undo: func() error {
 			if existed {
@@ -717,9 +733,9 @@ func installPowerShell7() error {
 	if _, err := os.Stat(p); err == nil {
 		return nil
 	}
-	wg, err := exec.LookPath("winget")
+	wg, err := wingetPath()
 	if err != nil {
-		return fmt.Errorf("winget is not installed for this user - install PowerShell 7 for all users (MSI) by hand")
+		return fmt.Errorf("%w - install PowerShell 7 for all users (MSI) by hand", err)
 	}
 	out, runErr := exec.Command(wg, "install", "--id", "Microsoft.PowerShell", "--exact", "--scope", "machine",
 		"--installer-type", "wix", "--silent", "--accept-package-agreements", "--accept-source-agreements",
@@ -741,10 +757,13 @@ func installWinGetClient() error {
 	if _, err := os.Stat(filepath.Join(os.Getenv("ProgramFiles"), "WindowsPowerShell", "Modules", "Microsoft.WinGet.Client")); err == nil {
 		return nil
 	}
-	out, err := windowsPowerShell("$ProgressPreference='SilentlyContinue'; $ErrorActionPreference='Stop'; " +
+	cmd, err := windowsPowerShell("$ProgressPreference='SilentlyContinue'; $ErrorActionPreference='Stop'; " +
 		"Install-PackageProvider -Name NuGet -MinimumVersion 2.8.5.201 -Force -Scope AllUsers | Out-Null; " +
-		"Install-Module -Name Microsoft.WinGet.Client -Scope AllUsers -Force -Repository PSGallery").CombinedOutput()
+		"Install-Module -Name Microsoft.WinGet.Client -Scope AllUsers -Force -Repository PSGallery")
 	if err != nil {
+		return err
+	}
+	if out, err := cmd.CombinedOutput(); err != nil {
 		return fmt.Errorf("%v: %s", err, strings.TrimSpace(string(out)))
 	}
 	return nil
@@ -753,12 +772,19 @@ func installWinGetClient() error {
 // windowsPowerShell runs a script in Windows PowerShell with that one's own module folders, as list.ps1 of the winget
 // source does. With install-service started from PowerShell 7 it would inherit 7's module path, find 7's
 // PackageManagement first and not be able to load it.
-func windowsPowerShell(script string) *exec.Cmd {
-	home := filepath.Join(os.Getenv("SystemRoot"), "System32", "WindowsPowerShell", "v1.0")
-	cmd := exec.Command(filepath.Join(home, "powershell.exe"), "-NoProfile", "-NonInteractive", "-Command", script)
-	cmd.Env = append(os.Environ(), "PSModulePath="+filepath.Join(os.Getenv("ProgramFiles"), "WindowsPowerShell", "Modules")+
-		";"+filepath.Join(home, "Modules")) // the last value of a name counts
-	return cmd
+func windowsPowerShell(script string) (*exec.Cmd, error) {
+	exe, err := systemProgram("WindowsPowerShell", "v1.0", "powershell.exe")
+	if err != nil {
+		return nil, err
+	}
+	pf, err := programFiles()
+	if err != nil {
+		return nil, err
+	}
+	cmd := exec.Command(exe, "-NoProfile", "-NonInteractive", "-Command", script)
+	cmd.Env = append(os.Environ(), "PSModulePath="+filepath.Join(pf, "WindowsPowerShell", "Modules")+
+		";"+filepath.Join(filepath.Dir(exe), "Modules")) // the last value of a name counts
+	return cmd, nil
 }
 
 func escape(args []string) []string {

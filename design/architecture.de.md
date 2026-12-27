@@ -1299,6 +1299,8 @@ startet neu (systemd `Restart=always` bzw. Windows-Dienst). Rollout in denselben
   - Startet die neue gar nicht, führt der Dienstmanager beim dritten Fehlschlag statt eines Neustarts `rollback.cmd`
     aus. Das legt die alte Binary nur zurück, solange ein Selbst-Update offen ist, und startet den Dienst in jedem
     Fall. Seit ADR-0103 braucht das drei Abstürze der neuen Binary, nicht mehr den geplanten Neustart und zwei.
+    Die Wiederherstellung nennt `cmd.exe` und `sc.exe` mit vollem Pfad
+    ([ADR-0284](../docs/adr/0284-the-windows-service-install-starts-programs-by-their-full-path.md)).
   - Die Binary ist nicht mit Authenticode signiert; ihre Echtheit sichert wie unter Linux das Betreiber-Manifest.
 - **Bestätigen oder zurück:**
   - Die neue Version meldet das Ergebnis `ok` auf ihrer ersten freigegebenen Verbindung.
@@ -1522,6 +1524,8 @@ PowerShell. So kann sie lesen, wer den Host überwacht, und keine Regel für ver
     `winget_client: needs_powershell_7` mit dem nächsten Schritt, und `install` lehnt mit `rejected_unsupported` ab.
   - **Falle:** `winget install Microsoft.PowerShell --scope machine` nimmt sonst das msix-Paket. Das scheitert mit
     0x80070005 und entfernt dabei die Store-Fassung des Benutzers. Darum `--installer-type wix`.
+  - `install-service` startet `winget.exe` aus dem Ordner, in dem der App-Installer installiert ist, nie über den
+    Suchpfad ([ADR-0284](../docs/adr/0284-the-windows-service-install-starts-programs-by-their-full-path.md)).
 
   Log: `<state_dir>\agent.log`.
 - **Schlafen ist kein Ausfall** (Leitstelle ab 0.15.0; [ADR-0051](../docs/adr/0051-sleep-is-no-outage.md)):

@@ -156,6 +156,7 @@ Self-update (ADR-0084): with `agent_update` in `agent.yaml` (as on Linux) the se
 hub. For this, `install-service` puts `rollback.cmd` next to the binary and sets up service recovery: restart after
 10 s and 1 min, on the third failure `rollback.cmd`. That puts the old binary back only while a self-update is open,
 and starts the service again. A manual installation removes a leftover update marker, like `install-agent.sh`.
+A self-update does not rewrite `rollback.cmd` and the recovery: only `install-service` does.
 
 A program that must stay on its version, for example a backup client whose server is no longer updated, goes into
 `install.hold` in `agent.yaml`, with the reason ([ADR-0229](../docs/adr/0229-a-winget-package-is-held-in-agent-yaml-and-shown-as-held.md)):

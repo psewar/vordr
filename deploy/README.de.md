@@ -162,7 +162,8 @@ Selbst-Update (ADR-0084): Mit `agent_update` in `agent.yaml` (wie unter Linux) h
 über die Leitstelle. `install-service` legt dafür `rollback.cmd` neben die Binary und richtet die Wiederherstellung
 des Dienstes ein: Neustart nach 10 s und 1 min, beim dritten Fehlschlag `rollback.cmd`. Das legt die alte Binary nur
 zurück, solange ein Selbst-Update offen ist, und startet den Dienst wieder. Eine Installation von Hand entfernt eine
-liegengebliebene Update-Markierung, wie `install-agent.sh`.
+liegengebliebene Update-Markierung, wie `install-agent.sh`. Ein Selbst-Update schreibt `rollback.cmd` und die
+Wiederherstellung nicht neu, das macht nur `install-service`.
 
 Ein Programm, das auf seiner Version bleiben muss, z. B. ein Backup-Client, dessen Server nicht mehr aktualisiert wird,
 kommt mit dem Grund unter `install.hold` in die `agent.yaml` ([ADR-0229](../docs/adr/0229-a-winget-package-is-held-in-agent-yaml-and-shown-as-held.md)):

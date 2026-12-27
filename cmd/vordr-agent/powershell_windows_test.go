@@ -27,8 +27,12 @@ func TestWindowsPowerShellIgnoresTheModulePathOfPowerShell7(t *testing.T) {
 	t.Setenv("PSModulePath", seven+";"+os.Getenv("PSModulePath"))
 
 	// Loads the modules, installs nothing.
-	out, err := windowsPowerShell("$ErrorActionPreference='Stop'; Import-Module PackageManagement, PowerShellGet; " +
-		"(Get-Command Install-PackageProvider, Install-Module).Module.ModuleBase").CombinedOutput()
+	cmd, err := windowsPowerShell("$ErrorActionPreference='Stop'; Import-Module PackageManagement, PowerShellGet; " +
+		"(Get-Command Install-PackageProvider, Install-Module).Module.ModuleBase")
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := cmd.CombinedOutput()
 	if err != nil {
 		t.Fatalf("%v: %s", err, out)
 	}

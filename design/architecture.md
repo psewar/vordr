@@ -1234,7 +1234,8 @@ binary next to itself, checks the hash, has the new file say `version`, swaps it
     restart as above. The next start deletes `.failed`.
   - If the new one does not start at all, the service manager runs `rollback.cmd` at the third failure instead of a
     restart. It puts the old binary back only while a self-update is open, and starts the service in any case. Since
-    ADR-0103 this takes three crashes of the new binary, no longer the planned restart and two.
+    ADR-0103 this takes three crashes of the new binary, no longer the planned restart and two. The recovery names
+    `cmd.exe` and `sc.exe` by their full path ([ADR-0284](../docs/adr/0284-the-windows-service-install-starts-programs-by-their-full-path.md)).
   - The binary is not signed with Authenticode; as under Linux, its authenticity is secured by the operator manifest.
 - **Confirm or roll back:**
   - The new version reports the result `ok` on its first approved connection.
@@ -1453,6 +1454,8 @@ PowerShell, so that whoever watches the host can read them and no rule for hidde
     `winget_client: needs_powershell_7` with the next step, and `install` rejects with `rejected_unsupported`.
   - **Trap:** `winget install Microsoft.PowerShell --scope machine` otherwise takes the msix package. That fails with
     0x80070005 and removes the user's Store version in the process. Hence `--installer-type wix`.
+  - `install-service` starts `winget.exe` from the folder App Installer is installed in, never from the search path
+    ([ADR-0284](../docs/adr/0284-the-windows-service-install-starts-programs-by-their-full-path.md)).
 
   Log: `<state_dir>\agent.log`.
 - **Sleeping is not an outage** (hub since 0.15.0; [ADR-0051](../docs/adr/0051-sleep-is-no-outage.md)):

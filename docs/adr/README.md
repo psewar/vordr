@@ -317,4 +317,5 @@ Generated from the files by `python3 docs/adr/check_index.py --write`. `build.sh
 | [0281](0281-a-waiting-command-is-decided-again-when-its-turn-comes.md) | A waiting command is decided again when its turn comes | accepted | 2026-12-23 |
 | [0282](0282-a-package-update-starts-nothing-that-another-account-can-change.md) | A package update starts nothing that another account can change | accepted | 2026-12-23 |
 | [0283](0283-the-windows-service-install-takes-over-no-folder-another-account-controls.md) | The Windows service install takes over no folder another account controls | accepted | 2026-12-23 |
+| [0284](0284-the-windows-service-install-starts-programs-by-their-full-path.md) | The Windows service install starts programs by their full path | accepted | 2026-12-27 |
 <!-- adr-index:end -->
