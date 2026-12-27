@@ -124,6 +124,7 @@ NOT_EXPLAINED: Final = frozenset(
         "precheck_vetting_unavailable",
         "precheck_not_from_registry",
         # security signals: never explained away by an AI
+        "precheck_writable_by_others",
         "precheck_hash_mismatch",
         "failed_target_tls",
         "failed_target_hostkey",

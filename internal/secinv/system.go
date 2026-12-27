@@ -134,6 +134,9 @@ type WingetPackage struct {
 	// nothing to do, and the copy goes only with its own uninstall (ADR-0235). BesideEntry: the entry of that version.
 	Beside      string `json:"beside,omitempty"`
 	BesideEntry string `json:"besideEntry,omitempty"`
+	// UserOnly: the newer version, where it comes as an MSIX package and the agent runs as the service, which cannot
+	// install one (ADR-0275). Then nothing is Available to the agent.
+	UserOnly string `json:"userOnly,omitempty"`
 }
 
 // WingetList: the answer of winget, with State one of the Winget constants.

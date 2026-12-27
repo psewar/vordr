@@ -28,6 +28,7 @@ func (p *Packages) Containers(node string) *wire.ContainersView {
 		OutdatedFailed: loc.OutdatedFailed, NotInRegistry: loc.NotInRegistry}
 	outdated, ready, installable := 0, 0, 0
 	var updates []wire.ImageUpdateView
+	var targets []target // the builds the install button takes
 	for _, img := range loc.Packages {
 		if img.Digest == "" {
 			v.Local++
@@ -49,12 +50,14 @@ func (p *Packages) Containers(node string) *wire.ContainersView {
 		}
 		if u.RebuiltReady && len(u.Services) > 0 { // what the install button takes (ADR-0119)
 			installable++
+			// The build, not the tag: a rebuild keeps the tag, and the view does not carry the digest.
+			targets = append(targets, target{img.Name + ":" + img.Version, img.Rebuilt})
 		}
 		updates = append(updates, u)
 	}
 	if loc.ComparedAt != nil { // the images' own time: a pip/npm run says nothing about them
 		v.Outdated, v.Ready, v.ComparedAt, v.MinAgeDays = &outdated, &ready, loc.ComparedAt, inv.MinAgeDays
-		v.Installable = &installable
+		v.Installable, v.InstallableID = &installable, installableID(targets)
 		slices.SortStableFunc(updates, func(a, b wire.ImageUpdateView) int {
 			ra, rb := imageReady(a), imageReady(b)
 			switch {

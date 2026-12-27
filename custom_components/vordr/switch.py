@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING, Any
 from homeassistant.components.switch import SwitchEntity
 from homeassistant.const import EntityCategory
 
+from .access import require_admin
 from .entity import HA_UPDATES_UID
 from .ha_updates_installer import HaUpdatesInstaller
 from .sensor import ha_device
@@ -48,7 +49,10 @@ class HaUpdatesPaused(SwitchEntity):
         return self._installer.paused
 
     async def async_turn_on(self, **kwargs: Any) -> None:
+        # What Vördr installs is an administrator's to decide, also when it stops (ADR-0279).
+        await require_admin(self.hass, self._context)
         await self._installer.async_set_paused(True)
 
     async def async_turn_off(self, **kwargs: Any) -> None:
+        await require_admin(self.hass, self._context)
         await self._installer.async_set_paused(False)

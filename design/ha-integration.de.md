@@ -72,6 +72,21 @@ Leitstelle braucht keinen Weg zu HA. MQTT ist ganz entfallen (Abschnitt 8).
   aufheben, Richtlinien ändern, selbst signieren, andere Clients sehen, den Betreiberschlüssel von der Leitstelle
   beziehen (er hat ihn von der Person, die ihn einrichtet, 5b).
 - Mehrere HA-Clients sind möglich (z. B. ein Test-HA), jeder einzeln freigegeben und widerrufbar.
+- **In Home Assistant** lässt die Integration nur einen Administrator anstossen, was einen Host ändert
+  ([ADR-0279](../docs/adr/0279-what-changes-a-host-needs-an-administrator-of-home-assistant.md)):
+  - Ein Befehl, den ein angemeldeter Benutzer anstösst - ein Knopf, das Installieren einer Update-Entität, eine der
+    eigenen Aktionen der Integration -, geht nur hinaus, wenn dieser Benutzer Administrator von Home Assistant ist.
+    Sonst scheitert die Aktion mit `needs_admin`, und nichts erreicht die Leitstelle. Der Schalter, der das
+    Installieren der Updates von Home Assistant selbst pausiert (6c), folgt derselben Regel, in beide Richtungen.
+  - `check` steht jedem Benutzer offen: Es ändert nichts am Host.
+  - Ein Aufruf ohne Benutzer wird angenommen. Eine Automation läuft ohne, wer immer sie ausgelöst hat; ein Skript
+    läuft als der Benutzer, der es startet. Die Behebung einer Reparatur wird nicht nochmals gefragt: Home
+    Assistant lässt nur Administratoren in einen Reparatur-Dialog.
+  - Die Prüfung sitzt dort, wo jeder Befehl durchgeht (`VordrCoordinator.command`, `command_outside_window`). Beide
+    nehmen den Kontext des Aufrufs als Argument, ohne das sie sich nicht aufrufen lassen
+    (`custom_components/vordr/access.py`).
+  - Die Rollen der Leitstelle (architecture.de.md 12) bleiben: Sie begrenzen, was dieses Home Assistant als Ganzes
+    die Leitstelle signieren lassen kann.
 
 Änderung am Bedrohungsmodell (architecture.de.md, 5): Ein übernommenes HA kann wie bisher nur erlaubte Aufträge anstossen.
 Der Weg über ein beliebiges MQTT-Konto entfällt; die Leitstelle braucht kein Konto am Broker mehr.
@@ -119,6 +134,14 @@ Behebung (ohne Belege) und ihren KEV- und EPSS-Markierungen, wo die Leitstelle `
 je mit ID, Code und Zahlen in Bytes (architecture.de.md 7.7). Ein Client übergeht Felder, die er nicht kennt. Hier darf
 `null` stehen – es ist unser Protokoll, die Integration macht daraus `None`.
 
+Eine Sicht kann gekürzt ankommen ([ADR-0278](../docs/adr/0278-one-hosts-reports-cost-no-other-host-its-view.md),
+architecture.de.md 12): Wo die Sicht eines Hosts grösser ist, als die Leitstelle weitergibt, oder alle Sichten zusammen
+grösser sind als eine Nachricht, schickt die Leitstelle, wer der Host ist, und das Problem `view_too_large` als
+ersten seiner Gründe, mit `last_report` `null`. Die Integration braucht dafür nichts. Ohne Meldung bleiben die
+Entitäten, die von einer abhängen, und zeigen unbekannt; die für Container-Images, freien Platz und überwachte Ordner
+gehen, solange die Sicht gekürzt ist, und kommen unter denselben IDs zurück. Das Problem hat eigene Texte (6b), und
+der Lauf behält seine Auftrags-ID, `vordr_run_finished` feuert also nicht nochmals.
+
 Verträgt die Integration die `protocol`-Version der Leitstelle nicht, verbindet sie sich nicht und meldet das als
 Reparaturhinweis („Leitstelle zu alt/zu neu“) statt halb zu funktionieren.
 
@@ -145,7 +168,8 @@ Reparaturhinweis („Leitstelle zu alt/zu neu“) statt halb zu funktionieren.
   und Schlüssel), nicht nach dem Stand bei der Anmeldung.
 - **Freigabe während der Verbindung:** `status` `approved`, danach `snapshot`. Ablehnen schickt `status`
   `rejected` und trennt; Vergessen trennt.
-- **`command`:** `request_id` `^[A-Za-z0-9_-]{1,64}$`, `node` wie ein Host-Name, `command` höchstens 80 Zeichen.
+- **`command`:** `request_id` `^[A-Za-z0-9_-]{1,64}$`, `node` wie ein Host-Name, `command` höchstens 512 Bytes (der
+  längste Befehl, den ein Umfang fasst, hat 361).
   Sonst trennt die Leitstelle (Protokollverletzung, im Ereignisprotokoll), statt zu raten. Antwortcodes:
   `ok` (mit `job_id`), `client_not_approved`, `unknown_node`, `not_approved`, `bad_request`,
   `verb_unsupported_by_agent`, `not_allowed_by_host_policy`, `not_connected`, `send_failed`. Mit `reason`
@@ -566,7 +590,8 @@ installiert, was bereit ist, sobald ihre Optionen das einschalten ([ADR-0162](..
   der Schalter `switch.vordr_ha_updates_paused` „Home-Assistant-Updates pausieren“ aus ist (über Neustarts behalten)
   und kein anderer aktivierter Vördr-Eintrag das Installieren an hat; einen zweiten lehnen die Optionen ab
   (`auto_install_other_entry`) ([ADR-0162](../docs/adr/0162-home-assistants-own-updates-install-only-when-switched-on-and-a-pause-holds-them.md)). Das Attribut `installer` des Sensors „Letzter Lauf“ sagt, was gilt:
-  `off`, `paused`, `other_entry`, `idle`, `running`.
+  `off`, `paused`, `other_entry`, `idle`, `running`. Nur ein Administrator von Home Assistant stellt den Schalter, an
+  wie aus; eine Automation darf es (4).
 - **Eines nach dem anderen, das System zuletzt** ([ADR-0164](../docs/adr/0164-home-assistant-updates-install-one-at-a-time-with-core-os-and-supervisor-last.md)): Ein Lauf beginnt nur, wenn keiner läuft, überhaupt
   keine Update-Entität `in_progress` meldet und der Backup-Manager von Home Assistant `idle` ist. Reihenfolge: alle
   anderen Arten nach Entitäts-ID, dann `supervisor`, `core`, `os`; ein System-Update nur, wenn sonst nichts `ready`
@@ -686,8 +711,8 @@ Antwort) und `Explainer`, der fragt; der Koordinator gibt ihm jeden beendeten La
 - **Welche Läufe:** die Ergebniscodes in `EXPLAINED`, Fehlschläge, deren Log die Ursache trägt. Nie `ok`, eine
   Ablehnung (`rejected_*`), eine Entscheidung der Regeln von Vördr (`precheck_version_flagged`,
   `precheck_version_too_new`, `precheck_vetting_unavailable`, `precheck_not_from_registry`) oder ein
-  Sicherheitssignal (`precheck_hash_mismatch`, `failed_target_tls`, `failed_target_hostkey`). Ein Test hält jeden Code
-  in einer der beiden Mengen.
+  Sicherheitssignal (`precheck_hash_mismatch`, `precheck_writable_by_others`, `failed_target_tls`,
+  `failed_target_hostkey`). Ein Test hält jeden Code in einer der beiden Mengen.
 - **Schritte:**
 
 | Schritt | Was geschieht | Code, wenn nicht |

@@ -77,7 +77,8 @@ func usage() {
                         result=installed node=<node> fingerprint=<hex> | result=refused code=<code> | result=failed
                         code=<code>
   install-service [--replace-config "<reason>"]
-                        Windows, as administrator: set the agent up as a service (checks config and hub first).
+                        Windows, as administrator: set the agent up as a service (checks config, folders and hub
+                        first; a folder another account controls is refused with folder_not_safe, ADR-0283).
                         An installed agent.yaml that differs is replaced only with a reason: kept as
                         agent.yaml.bak-<time>, difference shown, reason in agent.log. Exit 0 done, 2 refused
                         (nothing changed), 3 failed and put back (service as before), 1 failed, state printed

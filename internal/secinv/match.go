@@ -400,6 +400,11 @@ func (inv *inventory) remedy(fd Finding, facts []pathFacts, product *found, own 
 		return &Remedy{Kind: KindManual, WingetID: w.ID, Reason: ReasonNewestBeside, Detail: "winget " + w.ID + " " + w.Beside +
 			" is installed beside " + w.Installed + "; an update changes nothing, uninstall " + w.Installed}
 	}
+	if w := inv.wingetFor(product, own); w != nil && w.UserOnly != "" {
+		return &Remedy{Kind: KindManual, WingetID: w.ID, AvailableVersion: w.UserOnly, Reason: ReasonMSIXUserOnly,
+			Detail: "winget " + w.ID + " " + w.Installed + " -> " + w.UserOnly +
+				" is an MSIX package; the store or winget updates it in the session of the user who has it"}
+	}
 	var belongs []string
 	for _, pf := range facts {
 		belongs = union(belongs, pf.ev.BelongsTo)

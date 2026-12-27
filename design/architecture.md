@@ -154,10 +154,13 @@ recording of the traffic cannot be read later; the hub logs the exchange of ever
 
 | Attacker has … | can | cannot |
 |---|---|---|
-| taken over a host | forge its state | influence other hosts, create jobs |
+| reached the tunnel endpoint, without an approval | take one of the `max_pending` places of hosts that wait, with what a hello may hold | write to the register or the event log after that, get anything signed with the hub's key ([ADR-0277](../docs/adr/0277-a-host-speaks-only-for-itself-and-a-waiting-host-for-nothing.md)) |
+| taken over a host | forge its state; with reports at their bounds, cost that host its view in Home Assistant (12) | influence other hosts, create jobs, settle another host's job, cost another host its view |
+| an account without root rights on a host | leave files in its own folders, which the package inventory reads | hold or end the agent's checks with a pipe, a device or an oversized file where the inventory expects metadata ([ADR-0280](../docs/adr/0280-the-agent-reads-only-regular-files-and-waits-for-none.md)); have a package update by button start what it put into a location, a program or a folder above them that it may write, unless `agent.yaml` names that location with a reason (11.4, [ADR-0282](../docs/adr/0282-a-package-update-starts-nothing-that-another-account-can-change.md)) |
 | taken over the proxy container | operate the appliances whose credentials it holds and read their configuration backups ([proxy-agent.md](proxy-agent.md) 7); queue the firewall's vendor update (ADR-0205) | put a command on the firewall (a request carries its kind, an add-on's name and an id; the root job checks it again), choose packages or sources |
 | taken over the hub | read the inventory, also which Windows host has which finding (ADR-0216); trigger allowed jobs, with a reason also outside the window (ADR-0087); forge the HA display | put commands or code on hosts, choose packages, widen the scope, get around the reboot ban or the minimum interval, swap agent binaries |
 | an approved Home Assistant | trigger check and install, with a reason also outside the window, with role `admin` also reboots (12) – through the hub, so within the policies; with role `admin` fetch the signed agent release for a new host, at most 4 one-time downloads per 15 minutes (10.4); where `hub.yaml` sets `ha_approves_hosts`, with role `admin` approve a waiting host with the fingerprint the hub holds (10.1) | more than the hub; undo a rejection, reject or forget a host, take a known host's name with another key; reboot a host that does not need it, again after a reboot that did not take (ADR-0153), outside a window the host keeps shut (ADR-0154) or while its idle check says busy (ADR-0155) |
+| a user of an approved Home Assistant who is no administrator of it | see the entities and start `check` | start what changes a host, or pause the install of Home Assistant's own updates ([ADR-0279](../docs/adr/0279-what-changes-a-host-needs-an-administrator-of-home-assistant.md)) |
 | an approved client with role `operate` | hand the hub a host's findings list, which only changes the views ([security-findings.md](security-findings.md) 9) | make an agent read, open or act on anything of the list |
 | the network (eavesdrop, redirect) | disturb connections | forge jobs (hub signature), slip in binaries (operator signature and SHA-256) |
 | the operator key | put code on all agents | – hence never on the hub; rotation through a new public key in the agent configuration |
@@ -289,7 +292,7 @@ stays.
   each dropped field (`fields`) and each cleaned excerpt (`cleaned`) with its code and the key's `fingerprint`;
   `report_refused` and `job_status_refused` the field that refused the message. At most one of each event per host in
   an hour, so a drop does not hide a refusal; the next counts the messages left out of the log (`unlogged`). A host the
-  operator forgets starts afresh. A pending host's messages log nothing.
+  operator forgets starts afresh. A host that is not approved logs nothing: none of its messages is read (below).
 - Nesting is bounded by the wire types: the hub keeps only what they hold. Tests find every field of the messages by
   themselves and fail for a new one without a bound; what the sources report in their own tests, and the real agent's
   inventory and job status over a real tunnel, reach the hub without a drop.
@@ -300,11 +303,21 @@ stays.
   nothing (`unavailable`: `vet_out_of_bounds`), and the agent stops the update (`precheck_vetting_unavailable`); the
   connection stays. More than 5,000 entries remain a protocol violation. The event `vet_refused` names the field for an
   approved host, rate-limited like the others; the event `vet` logs only a request in bounds of an approved host. A
-  host that is not approved has no run: its request gets `no_running_update`, and nothing is logged.
+  host that is not approved gets no answer: its request is not read (below).
 - The agent never asks with what the hub refuses: a version with a control character stays on the host as a skipped
   entry of the inventory (so a refresh of dependencies never offers it), and a planned entry with white space around
   its version, a control character in it or more than 1,024 bytes stops the update with the agent's own
   `failed_package_manager` before the hub is asked.
+
+**Before the approval, and whose message it is**
+([ADR-0277](../docs/adr/0277-a-host-speaks-only-for-itself-and-a-waiting-host-for-nothing.md)):
+- A host that is not approved is heard and nothing else. Of its connection the hub takes the heartbeat; every other
+  message is dropped before it is decoded - not stored, not logged, not answered, not signed for - whatever its
+  type. The register is asked for each message, so an approval counts from the next message on the same connection.
+- The register writes the start of an install only for an approved host.
+- A job's result counts only from the host the job went to: a self-update that waits for the host's next agent
+  (10.4) is found by host and job id together.
+- An event's `time`, `event` and `node` are the hub's: a field of that name in what a host reports is not written.
 
 **Signed challenge** ([ADR-0170](../docs/adr/0170-the-hub-signs-its-challenge-and-the-agent-checks-its-key.md)):
 - The agent sends a nonce of its own, 32 random bytes in base64, in the header `Vordr-Challenge-Nonce` of the WebSocket
@@ -462,6 +475,7 @@ Results (`problem` = sets `binary_sensor.<node>_problem`):
 | `precheck_version_too_new` | pip/npm update: a version of the plan is younger than `packages.min_age_days` | wait until it is old enough | no |
 | `precheck_vetting_unavailable` | pip/npm update: the hub could not vet the plan; the detail names the hub's code - `missing` or `stale` (no or stale OSV data), `no_running_update`, or `vet_out_of_bounds`: the agent asked with a plan the hub does not take, which the agent of this repository never does (6.2) - or says that no answer came | `missing`, `stale`, no answer: check the hub's vulnerability data; `vet_out_of_bounds`: look at the host's agent, its version and where it comes from | yes |
 | `precheck_not_from_registry` | npm update: an entry of the plan does not come from the registry (other host, git, file; [ADR-0128](../docs/adr/0128-check-npm-tarball-origins-and-let-npm-12-fetch-them.md)); nothing was installed | see where the dependency points; update such a location by hand | yes |
+| `precheck_writable_by_others` | pip/npm update: an account other than the one the update runs as and the host's administrators can change the location, a program the update starts or a folder above them, or the agent could not tell ([ADR-0282](../docs/adr/0282-a-package-update-starts-nothing-that-another-account-can-change.md)); nothing was started | take that right away on the host, or move the location; or name it with the reason in `packages.update_writable_by_others` | yes |
 | `failed_package_manager` | package manager ended with an error; exit code and result of the verification as attributes | read the excerpt | yes |
 | `failed_verification` | the run reports success, but the verification still finds pending updates or an interrupted package database | read the excerpt | yes |
 | `failed_health` | the run went through, but a check from `health:` in the `agent.yaml` (service, container, HTTP) still fails after 3 minutes | look at the named service | yes |
@@ -625,7 +639,7 @@ Name "Vördr <node>", identifier `("vordr", "host:<node>")`, manufacturer "Vörd
 | `sensor.vordr_<id>_security_updates` | sensor | Security updates | count | as above |
 | `sensor.vordr_<id>_last_report` | sensor (timestamp) | Last report | time of the last `report` | always |
 | `binary_sensor.vordr_<id>_reboot_required` | binary_sensor | Reboot required | on/off; **unknown** if no signal answered (`checked` empty, e.g. an agent that cannot read every process, 7.4); attributes `reason`, `packages`, `checked`, `services` | always |
-| `binary_sensor.vordr_<id>_problem` | binary_sensor (problem) | Update problem | on for `offline` (after `offline_after_min`, default 10; not while the host has announced that it sleeps or shuts down, see 11.1), codes with `problem` (7.3), `check_failed`, `stale`; attributes `reason`, `reasons`, `next_step`, `check_failed_code` – codes that HA translates (design/ha-integration.md, 6b) –, plus `failed_install` (job, scope, code, times, excerpt, run log) as long as a failed install of the system packages is remembered (ADR-0124), not in the recorder | always |
+| `binary_sensor.vordr_<id>_problem` | binary_sensor (problem) | Update problem | on for `offline` (after `offline_after_min`, default 10; not while the host has announced that it sleeps or shuts down, see 11.1), codes with `problem` (7.3), `check_failed`, `stale`, `view_too_large` (12); attributes `reason`, `reasons`, `next_step`, `check_failed_code` – codes that HA translates (design/ha-integration.md, 6b) –, plus `failed_install` (job, scope, code, times, excerpt, run log) as long as a failed install of the system packages is remembered (ADR-0124), not in the recorder | always |
 | `binary_sensor.vordr_<id>_online` | binary_sensor (connectivity) | Connected | tunnel is up (immediately, without grace period) | always |
 | `sensor.vordr_<id>_malicious_packages` | sensor | Malicious packages | installed pip/npm packages that OSV lists as malware; attribute `findings` (11.2) | the agent sends a package inventory |
 | `sensor.vordr_<id>_vulnerable_packages` | sensor | Vulnerable packages | packages with a known vulnerability; attributes `findings` (per finding also `reach` and `held_by`, ADR-0129), `waiting`, `locations`, `packages_total`. The lists (`findings`, `locations`, `undecided`, for the outdated packages `updates`) are only in the state, not in the history (ADR-0101) | as above |
@@ -663,9 +677,16 @@ An `update` entity expects two versions; for a set of packages there is no singl
   last check names it where a source does so, such as a proxy instance for its device
   ([ADR-0210](../docs/adr/0210-the-hub-takes-the-system-from-each-check.md)).
 - `latest_version`: equal to `installed_version` if nothing is pending or the Install button would take none of it,
-  otherwise e.g. `12 pending (3 security)`; `null` (unknown) if the check failed. "Skip" in HA applies only until the
-  set changes. Verified: HA compares for equality first; AwesomeVersion cannot compare two different free texts, and
-  then the entity counts as `on`.
+  otherwise e.g. `12 pending (3 security) · 3f9a2c1b`; `null` (unknown) if the check failed. Verified: HA compares
+  for equality first; AwesomeVersion cannot compare two different free texts, and then the entity counts as `on`.
+- **"Skip" in HA applies only until the set changes**
+  ([ADR-0274](../docs/adr/0274-the-version-of-an-update-entity-names-what-its-button-would-take.md),
+  since integration 0.68.0). HA remembers a skip as the text of `latest_version`, and the counts alone are the same
+  for another set of the same size. So the hub names the set the Install button would take, in `installable_id`: 8
+  hex digits of a hash over each name and target version, from the whole report, not from the list cut for the
+  view. The integration appends it. The same holds for pip/npm locations (11.4) and container images (11.5),
+  there over the digest of the rebuild, since a rebuild keeps its tag. An older hub does not send it; then the
+  counts stand alone.
 - **`on` only if Vördr would install something** ([ADR-0106](../docs/adr/0106-update-entity-on-only-when-vordr-would-install.md),
   since hub 0.22.0 and integration 0.20.0):
   - The hub reports `installable` per host: that many pending updates the Install button would take under the
@@ -687,6 +708,10 @@ Commands come as `command` over `/v1/ha` ([ha-integration.md](ha-integration.md)
 `remove_older:<winget package>/<version>`, `remove_runner:<key>`, `remove_old_files:<folder>`, `reboot`, `agent_update`, plus the commands for pip/npm locations and
 container images (11.4, 11.5). The hub checks each against the verbs and the reported policy of the host and against the
 client's role (12) before it signs a job; the agent checks it itself anyway.
+
+Inside Home Assistant, a command a signed-in user starts is sent only if that user is an administrator; `check` is
+open to everyone, and an automation, which runs without a user, is taken (ha-integration.md 4,
+[ADR-0279](../docs/adr/0279-what-changes-a-host-needs-an-administrator-of-home-assistant.md)).
 
 Taken over from the earlier agent: entities appear and disappear only on a complete view, and "not yet decided" is
 something other than "should not exist" (tri-state, ha-integration.md 6a).
@@ -730,6 +755,7 @@ install:
   timeout_min: 60
   hold:                             # Windows: winget packages no install takes (11.1, ADR-0229)
     - {source: winget-package, package: Example.BackupClient, reason: "its server stays on 2.x"}
+  msix_in_user_session: false       # Windows: update MSIX packages as the signed-in user (11.1, ADR-0276)
 reboot:
   allowed: false
   window: {days: [sun], start: "03:00", end: "04:00"}
@@ -786,7 +812,8 @@ together with `target`. A folder that does not exist yet it only names. `remove_
    it holds for the node's key, decided under the register's lock; a rejected host stays rejected. The event log names
    the client (`approve`, `approve_refused` with its code). Rejecting and forgetting stay at the hub
    ([ADR-0192](../docs/adr/0192-an-admin-home-assistant-may-approve-a-waiting-host-when-the-hub-allows-it.md)).
-4. Only then do the HA entities appear, and the hub accepts reports.
+4. Only then do the HA entities appear, and the hub accepts reports. Until then it takes nothing of the host but its
+   heartbeat (6.2, [ADR-0277](../docs/adr/0277-a-host-speaks-only-for-itself-and-a-waiting-host-for-nothing.md)).
 
 Before step 1 the agent comes onto the host. On Linux `vordr-agent install` does that from the binary alone
 ([ADR-0169](../docs/adr/0169-the-linux-agent-installs-itself-from-one-binary-and-one-command.md)); it is made to run
@@ -1346,6 +1373,21 @@ PowerShell, so that whoever watches the host can read them and no rule for hidde
   - **Where it appears:** As `older_beside` with both versions: in the report, in the hub's view, as an attribute of the
     pending updates in HA (integration 0.61.0) and in `vordr-hub show`. The view also says whether the host can uninstall
     it by itself, and why not.
+- **MSIX packages** ([ADR-0275](../docs/adr/0275-the-windows-service-leaves-msix-packages-to-the-user.md)):
+  Windows registers no MSIX package for LocalSystem, so the service cannot install an update that comes as one.
+  - **How it is told:** For every upgradable package the script asks winget which installer the upgrade would take. A
+    program that is an MSIX package but is updated by an ordinary installer stays an update like any other.
+  - **What becomes of it:** As the service it is not pending, no install takes it, and it raises no problem. The store or
+    winget updates it in the session of the user who has it. An agent in the foreground installs it as before.
+  - **Where it appears:** Every check names these packages in the fact `winget_msix_not_by_service`.
+  - **In the user's session** ([ADR-0276](../docs/adr/0276-the-service-updates-msix-packages-in-the-users-session-where-agent-yaml-allows-it.md)):
+    With `install.msix_in_user_session: true` the service has winget list and update them in the session of whoever is
+    signed in, with that user's rights. They are then pending like any other update. An install takes them last, each in
+    the session it was found in.
+    - The user controls that process. Its answer is bounded in time, size and form, and no package name from it reaches
+      what LocalSystem runs.
+    - The fact `winget_user_session` says `none` (nobody signed in), `answered` or `no_answer`. While nobody is signed
+      in, the packages are not pending.
 - **Install:** `Update-WinGetPackage -Mode Silent` per package, one after the other, in one PowerShell process. It
   reports one JSON line per package with winget's own status (`PSInstallResultStatus`), the exit code of the installer
   and `RebootRequired`. From this:
@@ -1375,14 +1417,21 @@ PowerShell, so that whoever watches the host can read them and no rule for hidde
 - **Service** ([ADR-0015](../docs/adr/0015-windows-service-localsystem.md)):
   `vordr-agent install-service` (as administrator) does everything in one step:
   - first checks everything that can reject, and changes nothing until then (exit 2): admin rights, `agent.yaml`, the
-    hub and its key with `hub-check` (6.3), an already installed `agent.yaml`, the service manager and an existing
-    service;
+    folders the service reads, the hub and its key with `hub-check` (6.3), an already installed `agent.yaml`, the
+    service manager and an existing service;
+  - takes over no folder another account controls
+    ([ADR-0283](../docs/adr/0283-the-windows-service-install-takes-over-no-folder-another-account-controls.md)):
+    `%ProgramData%\vordr`, `state_dir` and `%ProgramFiles%\Vordr` are either missing or folders (no links) that belong
+    to SYSTEM, the administrators or TrustedInstaller and give no other account a right to change them, with
+    everything in them and every folder above. Otherwise it refuses with the code `folder_not_safe`, the findings and
+    the next step;
   - replaces a differing `agent.yaml` in `%ProgramData%\vordr` only with `--replace-config "<reason>"`, like
     `install-agent.sh` on Linux: old file as `agent.yaml.bak-<time>`, difference shown, reason into
     `agent.log` (on Windows the agent's log, like the system log on Linux). Without a reason it rejects and names
     both files and the next step;
-  - installs PowerShell 7 (as MSI) and the module for all users, grants `%ProgramData%\vordr` and `state_dir` to SYSTEM
-    and administrators only, loads the agent's key pair from `state_dir` or creates it there (after the folder's
+  - installs PowerShell 7 (as MSI) and the module for all users, creates a missing folder with its rights in one call,
+    gives `%ProgramData%\vordr` and `state_dir` their rights again with all that lies in them (SYSTEM and
+    administrators only), loads the agent's key pair from `state_dir` or creates it there (after the folder's
     rights, before the service starts), and backs up the old `agent.yaml` while an existing service is still running;
   - only then stops the service, puts the binary into `%ProgramFiles%\Vordr` (the previous one as
     `vordr-agent.exe.old` until success) and `agent.yaml` into `%ProgramData%\vordr`;
@@ -1542,6 +1591,11 @@ following the rules of the app ids:
 - **No package manager runs, nobody outside is asked.** The agent reads only the metadata that pip and npm leave
   behind. This works the same as root and as LocalSystem, also in other users' profiles, and costs little
   (just under 3000 packages on Windows: about 3 s).
+- **Only regular files, and no waiting.** Every reader of the inventory opens a file without waiting for a writer
+  and asks the open file what it is: a pipe, a device, a socket or a folder where metadata belongs is not read and
+  counts as a skipped entry, and the rest of the location is read. A link is followed. A file that is read whole is
+  read only up to its bound; above it, it counts as not there
+  ([ADR-0280](../docs/adr/0280-the-agent-reads-only-regular-files-and-waits-for-none.md)).
 - **Known locations** (`packages.detect`, default on):
   - Linux: `/usr/lib/node_modules`, `/usr/local/lib/node_modules`, `/usr/local/lib/python3*/{dist,site}-packages`,
     `~/.local/lib/python3*/site-packages` of root and `/home/*`, pipx (`~/.local/share/pipx/venvs/*`,
@@ -1834,7 +1888,8 @@ some there is none at all. The host view lists at most 100 packages (`MaxUpdates
 Reasons: [ADR-0069](../docs/adr/0069-package-updates-by-button-only.md) (by button only),
 [ADR-0070](../docs/adr/0070-hub-vets-and-signs-the-update-plan.md) (signed vetting of the plan),
 [ADR-0071](../docs/adr/0071-no-code-during-install.md) (no code during install),
-[ADR-0068](../docs/adr/0068-minimum-age-for-target-versions.md) (minimum age).
+[ADR-0068](../docs/adr/0068-minimum-age-for-target-versions.md) (minimum age),
+[ADR-0282](../docs/adr/0282-a-package-update-starts-nothing-that-another-account-can-change.md) (nothing others can change).
 
 pip and npm packages can be updated by button, per package or per location, triggered in HA. Supply chain attacks
 usually arrive as a malicious new version, of the package itself or of a dependency. So every step is a safeguard, and
@@ -1844,14 +1899,15 @@ the safeguards sit in the agent (the hub can only ask):
 |---|---|
 | **Only allowed locations** | `packages.update` in `agent.yaml` names the locations (identifiers, `*` allowed). Default: none. Only `venv` (also pipx) and npm (`npm-global`, `npm-dir`); pip outside an environment stays with the system or the user. The maintenance window (`install.window`) applies as for apt, including the exception with a reason (6.4). |
 | **No automatic update** | There is no way to it: `install.auto` knows only `security` and `all`; the hub never starts package updates itself. |
+| **Nothing others can change** | Before the first command - the plan already starts the location's interpreter - the agent looks at who can change what the update starts: every entry of the location; each program it starts, with the folder that holds it (the environment's interpreter and, on Windows, the one it was made from; npm); npm's configuration beside a global location; and the folders above them. Only the account the update runs as and the host's administrators may: on Linux by owner, permission bits and access control list, on Windows by owner and access list. Another account, or an entry that cannot be judged → `precheck_writable_by_others` with the entry and the account, and nothing is started. `packages.update_writable_by_others` names a location that is updated all the same, with a reason; the agent logs what it found ([ADR-0282](../docs/adr/0282-a-package-update-starts-nothing-that-another-account-can-change.md)). |
 | **Minimum age** | Every target is the candidate (11.3), asked from the registry anew at the run. The **dependencies** too: npm resolves with `--before <now − min_age_days>`, so only releases that were already public then. pip has no reliable equivalent; the agent checks every version of the plan itself at the registry (newest file, not withdrawn). Too young → `precheck_version_too_new`. **Exception security fix** ([ADR-0111](../docs/adr/0111-shorter-minimum-age-for-security-fixes.md)): Packages the hub names as `security_fix` in the signed job (direct packages with `fix`, when refreshing the dependencies with a finding) the agent takes with `min_age_days_security`. Everything else in the plan stays at `min_age_days`: npm then resolves with the `--before` of the short period, and the agent checks every new entry at the registry. A job for a whole location with fixes and other packages runs in two parts: first the fixes alone with the short period, then the rest with `min_age_days`. When refreshing, the short period applies only to the release that replaces a copy with a finding (same path in the lock). |
-| **Whole plan before any change** | pip: `install --dry-run --report`; npm: `install --package-lock-only` in an empty folder (global) or in a copy of `package.json` and lock (project, Node-RED). The plan is everything that would be installed afterwards and was not before (name and version, not the path: npm moves packages in the tree). Globally there is no old lock file; "before" there is what the location has installed ([ADR-0105](../docs/adr/0105-global-npm-plan-leaves-out-what-is-installed.md), since agent 0.12.1). |
+| **Whole plan before any change** | pip: `install --dry-run --report`; npm: `install --package-lock-only` in an empty folder (global) or in a copy of `package.json` and lock (project, Node-RED). The plan is everything that would be installed afterwards and was not before (name and version, not the path: npm moves packages in the tree). Globally there is no old lock file; "before" there is what the location has installed ([ADR-0105](../docs/adr/0105-global-npm-plan-leaves-out-what-is-installed.md), since agent 0.12.1). The files the update reads for it - lock files, `package.json`, pip's report - are read only as regular files and up to a bound; otherwise `failed_package_manager` ([ADR-0280](../docs/adr/0280-the-agent-reads-only-regular-files-and-waits-for-none.md), [ADR-0282](../docs/adr/0282-a-package-update-starts-nothing-that-another-account-can-change.md)). |
 | **Only from the registry** | Every entry of the plan has in the plan's lock file either no `resolved` URL (bundled in the package of its parent) or one on the registry: same scheme, same host, path below it. Another host, git or a file → `precheck_not_from_registry`, before the hub's vetting and before any change. For this the agent calls npm with `--allow-remote=all`: npm 12 considers some registry tarballs remote and would otherwise reject, for example, a global Node-RED ([ADR-0128](../docs/adr/0128-check-npm-tarball-origins-and-let-npm-12-fetch-them.md)); npm 11 ignores the option. |
 | **Never a version OSV knows** | The agent sends the plan (`vet`, only to a hub with the feature `vet`). The hub checks every entry against its OSV data and answers with a **signed statement** (context `vordr/vet/v1`, bound to the job and host, at most 5 min old). The agent accepts only a statement that names every entry of the plan and no other. A flagged entry → `precheck_version_flagged`. No or stale data, no answer, a request out of the hub's bounds (6.2, whole, never in part) → `precheck_vetting_unavailable`. The hub answers only for a running package job of this host. A version that OSV's ordering cannot read does not count as clean. |
 | **Exactly the vetted plan** | pip: `install --no-deps` with all versions of the plan pinned; nothing is resolved anew. npm: the same `--before`, so the same resolution. |
 | **No code during install** | npm with `--ignore-scripts`, pip wheels only (`--only-binary=:all:`), unless `packages.allow_scripts` or `packages.allow_sdist` name the location. Install scripts are the usual way of malicious npm packages. |
 | **Verify afterwards** | Read the location again: every target in its version, otherwise `failed_verification`. pip additionally `pip check`, run before and after the install: only what it did not report before fails the run ([ADR-0231](../docs/adr/0231-pip-check-fails-an-update-only-for-what-it-did-not-report-before.md)). Then the `health:` checks as with apt. |
-| **As the owner** | On Linux, pip and npm run as the owner of the location (uid/gid, `HOME`), so that, for example, a Node-RED user keeps their files. On Windows the service runs as LocalSystem; what it writes into a user profile inherits that profile's permissions. |
+| **As the owner** | On Linux, pip and npm run as the owner of the location (uid/gid, `HOME`), so that, for example, a Node-RED user keeps their files. On Windows the service runs as LocalSystem; what it writes into a user profile inherits that profile's permissions. A location in a user's profile belongs to that user, not to the account of the update: "Nothing others can change" refuses it unless `agent.yaml` names it. |
 | **Names never as an option** | A name begins with a letter or digit (PEP 508, npm), otherwise it enters neither the inventory nor a job. Otherwise `--index-url=…` would be a "package name". |
 
 - **Job:** `install` with scope `pkg:<location>` (all candidates of the location) or `pkg:<location>/<name>`. Location
@@ -1859,12 +1915,13 @@ the safeguards sit in the agent (the hub can only ask):
   the location) and, for a name, where the candidate is clean. The agent chooses the version, never the hub.
 - **Older agents** do not understand `pkg:`; the hub sends them nothing, because they report no location with
   `update`.
-- **Flow in the agent:** precheck (5 %), plan, vetting by the hub, then run journal and installation (50 %),
-  verification, `health:` (97 %). Nothing changes until the installation.
+- **Flow in the agent:** precheck (5 %) with the look at who can change the location, plan, vetting by the hub, then
+  run journal and installation (50 %), verification, `health:` (97 %). Nothing changes until the installation.
 - **HA:**
   - one update entity per updatable location, `update.vordr_<id>_packages_<location>` ("Packages <location>"):
-    installed "<n> packages", latest e.g. "3 outdated, 1 ready"; without a ready candidate (all too new or flagged) it
-    is `off` ([ADR-0106](../docs/adr/0106-update-entity-on-only-when-vordr-would-install.md));
+    installed "<n> packages", latest e.g. "3 outdated, 1 ready · 3f9a2c1b" with the location's `installable_id` (8.3);
+    without a ready candidate (all too new or flagged) it is `off`
+    ([ADR-0106](../docs/adr/0106-update-entity-on-only-when-vordr-would-install.md));
   - the summary shows first what an update takes now, then "too new" and "flagged by OSV";
   - Install updates the location, the service `vordr.update_package` (target: this entity, field `package`) one
     package; with the field `reason` also outside the window (6.4).
@@ -1874,6 +1931,8 @@ the safeguards sit in the agent (the hub can only ask):
   - A whole Python environment with a dependency that exists only as a source package: "wheels only" thereby blocks
     the whole location. Then update per package or set `allow_sdist`.
   - A Linux venv on a Windows drive: The Windows agent finds no interpreter and reports that instead of guessing.
+  - A location in a user's profile on Windows, or one that a group may write: `precheck_writable_by_others`, with the
+    entry and who can change it.
 - **Not built:** pip outside environments (`pip-site`), `npm link` packages, rolling back an update (`npm`/pip have no
   such thing; the previous state is in the run log and in the backup).
 
@@ -1890,7 +1949,8 @@ stage 1 since agent 0.12.0, integration 0.19.0):
 - **Flow in the agent**, with the same safeguards as an update:
   1. Which: The agent offers the hub all dependencies installed there (`vet`); the signed answer flags those with a
      finding.
-  2. Plan: `npm update <names> --package-lock-only` with the same `--before` in a copy of `package.json` and lock. The
+  2. Plan: first the look at who can change the location, as with the update (ADR-0282). Then
+     `npm update <names> --package-lock-only` with the same `--before` in a copy of `package.json` and lock. The
      plan is what the new lock file has and the old one does not. Every entry must come from the registry, otherwise
      `precheck_not_from_registry` (ADR-0128, as with the update).
   3. Vetting by the hub: If the planned version of a named dependency is still flagged, it stays out, and the plan is
@@ -2239,6 +2299,10 @@ entry in `install.allowed_scopes`, Vördr only reports and pulls, starts or chan
   - If a waiting command reports `already_in_state` at its start (the agent already has the release), the next one is
     up.
   - The backup check before installing applies at the time of the command.
+  - Whether the client may start it is decided again when its turn comes: it is still approved, and its role still
+    allows the verb. Otherwise nothing is signed, `queued_job_started` carries `client_not_approved` or
+    `role_forbids`, and the next waiting command has its turn
+    ([ADR-0281](../docs/adr/0281-a-waiting-command-is-decided-again-when-its-turn-comes.md)).
   Results are fixed codes (`ok`, `unknown_node`, `fingerprint_mismatch`, `not_connected`, `not_approved`,
   `verb_unsupported_by_agent`, `timeout`, …). `vordr-hub key` shows the public hub key for `agent.yaml`,
   the hybrid key and the Ed25519 key; either may stand there (6.2).
@@ -2246,6 +2310,21 @@ entry in `install.allowed_scopes`, Vördr only reports and pulls, starts or chan
   host with a different key is rejected until it is removed with `forget`. The register keeps the fields of a hello,
   a report, an inventory and a job status only within their bounds (6.2).
 - Checks HA commands against the host's reported policy before it signs.
+- **Size of what a client gets**
+  ([ADR-0278](../docs/adr/0278-one-hosts-reports-cost-no-other-host-its-view.md)): a client reads a message of at most 4 MiB,
+  and the snapshot holds every host's view.
+  - One host's view is at most 256 KiB of JSON (`wire.MaxHostView`). Above it the hub sends a reduced view: who the
+    host is, what the hub and the host's policy say, of the last run what tells that it is the same run, and the
+    problem `view_too_large` first among its reasons. What the host reports is left out and `last_report` is empty,
+    so the entities that depend on a report stay and show unknown. If even that is too large, a bare view: name,
+    connection, problem, and the run's job, verb and state.
+  - All views together fit one message. If not, the largest are cut first by the same steps, equal ones by name,
+    the same in the snapshot and in every change after it.
+  - The cut is of what is sent. Rings and automatic installs judge the whole view, and `vordr-hub show --json`
+    prints it, so what made it large can be read there.
+  - The event `host_view_cut` names the host (`cut`: `reduced` or `bare`, `bytes`, `sent`, and `limit` where the
+    view alone was above it), at most once an hour per host; `snapshot_too_large` says that even bare views do not
+    fit one message.
 - **Security findings** of Windows hosts ([security-findings.md](security-findings.md) 6,
   [ADR-0216](../docs/adr/0216-findings-are-data-compared-with-the-inventory-never-a-path-to-act-on.md)): the hub keeps
   per host the last security inventory and the findings list an approved client with role `operate` handed it

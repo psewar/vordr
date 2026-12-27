@@ -53,6 +53,7 @@ blueprint:
             - no_report
             - malicious_package
             - vulnerable_package
+            - view_too_large
     delay_minutes:
       name: Wait before notifying (minutes)
       description: >-

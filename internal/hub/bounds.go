@@ -534,6 +534,12 @@ func (s *Server) logBounds(node, fingerprint, kind string, o *outOfBounds) {
 			fields["cleaned"] = o.cleaned
 		}
 	}
+	s.logPerHost(node, event, fields)
+}
+
+// logPerHost logs event for node at most once in boundsEventEvery; the next one then says how many were left out of
+// the log in between (unlogged). For what a host can cause as often as it likes.
+func (s *Server) logPerHost(node, event string, fields map[string]any) {
 	now := s.Now()
 	s.mu.Lock()
 	if s.boundsLogged == nil {

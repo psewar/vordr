@@ -3,7 +3,6 @@ package inventory
 import (
 	"encoding/json"
 	"io"
-	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -50,7 +49,7 @@ func readDotnet(loc *Location) {
 }
 
 func readDepsJSON(path string) (depsJSON, bool) {
-	f, err := os.Open(path)
+	f, err := openRegular(path)
 	if err != nil {
 		return depsJSON{}, false
 	}

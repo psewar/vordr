@@ -1440,3 +1440,49 @@ async def test_a_host_view_field_the_integration_does_not_know(
     assert hass.states.get("binary_sensor.vordr_golf_problem").state == STATE_OFF
     await fake_hub.push_host(host_view("golf", pending=0, security=0, security_findings=findings))
     await wait_until(lambda: hass.states.get("sensor.vordr_golf_pending_updates").state == "0")
+
+
+async def test_a_skip_ends_when_the_button_would_take_something_else(
+    hass: HomeAssistant, fake_hub: FakeHub, entry: MockConfigEntry
+) -> None:
+    """ADR-0274: Home Assistant remembers a skip as the text of latest_version. The hub's installable_id is part of it,
+    so another set with the same counts is shown again, and the same set stays skipped."""
+
+    def host(package: str, system_id: str, to: str, packages_id: str) -> dict[str, Any]:
+        loc = {"id": "npm-global", "kind": "npm-global", "ecosystem": "npm", "path": "/usr/lib/node_modules"}
+        update = {"location": "npm-global", "name": "example-app", "installed": "5.0.10", "latest": to, "candidate": to}
+        pkgs = {**packages_view(0, 0, []), "outdated": 1, "updates": [update]}
+        pkgs["locations"] = [{**loc, "packages": 3, "outdated": 1, "installable_id": packages_id}]
+        caps = {**host_view("golf")["capabilities"], "install": True, "package_updates": ["npm-global"]}
+        system = {"installed_version": "TestOS 1", "packages": [{"name": package, "from": "1", "to": "2"}]}
+        return host_view(
+            "golf",
+            pending=1,
+            security=1,
+            installable=1,
+            installable_id=system_id,
+            system=system,
+            packages=pkgs,
+            capabilities=caps,
+        )
+
+    fake_hub.hosts["golf"] = host("lib-a", "aaaaaaaa", "5.0.11", "11111111")
+    await setup(hass, entry)
+    system, packages = "update.vordr_golf_system", "update.vordr_golf_packages_npm_global"
+    assert hass.states.get(system).attributes["latest_version"] == "1 pending (1 security) · aaaaaaaa"
+    assert hass.states.get(packages).attributes["latest_version"] == "1 outdated, 1 ready · 11111111"
+    for eid in (system, packages):
+        await hass.services.async_call("update", "skip", {"entity_id": eid}, blocking=True)
+        assert hass.states.get(eid).state == STATE_OFF
+
+    # The same set reported again, only its wording differs: still skipped.
+    await fake_hub.push_host(host("lib-a:amd64", "aaaaaaaa", "5.0.11", "11111111"))
+    await wait_until(lambda: "lib-a:amd64" in hass.states.get(system).attributes["release_summary"])
+    assert hass.states.get(system).state == hass.states.get(packages).state == STATE_OFF
+
+    # Another set with the same counts: both are updates again, nothing is skipped any more.
+    await fake_hub.push_host(host("lib-b", "bbbbbbbb", "5.0.12", "22222222"))
+    await wait_until(lambda: hass.states.get(system).state == STATE_ON)
+    for eid in (system, packages):
+        assert hass.states.get(eid).state == STATE_ON and hass.states.get(eid).attributes["skipped_version"] is None
+    assert hass.states.get(packages).attributes["latest_version"] == "1 outdated, 1 ready · 22222222"

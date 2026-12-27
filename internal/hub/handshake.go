@@ -51,7 +51,7 @@ func (s *Server) reconcileRuns(node string, r wire.Runs) {
 		s.Events.Log(node, "run_lost", map[string]any{"job_id": run.JobID})
 		s.storeRun(node, run)
 		s.mu.Lock()
-		succ := s.successors[run.JobID]
+		succ := s.successors[successor{node, run.JobID}]
 		s.mu.Unlock()
 		if succ == nil {
 			s.dispatchNext(node) // nobody waits for the run that held the queue

@@ -62,7 +62,7 @@ var (
 
 // readGemspec takes name, version and runtime dependencies from the lines Gem::Specification#to_ruby writes.
 func readGemspec(path string) (name, version string, deps []string, ok bool) {
-	f, err := os.Open(path)
+	f, err := openRegular(path)
 	if err != nil {
 		return "", "", nil, false
 	}

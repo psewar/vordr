@@ -345,3 +345,26 @@ async def test_container_images_by_button(hass: HomeAssistant, fake_hub: FakeHub
     state = hass.states.get(eid)
     assert state.state == STATE_OFF
     assert state.attributes["release_summary"].startswith("Only reported, Vördr does not update images:")
+
+
+async def test_a_skipped_rebuild_does_not_hide_the_next_one(
+    hass: HomeAssistant, fake_hub: FakeHub, entry: MockConfigEntry
+) -> None:
+    """ADR-0274: a rebuild keeps the tag, so image, tag and counts are the same for the next one; only the hub's
+    installable_id tells them apart."""
+    caps = {**host_view("echo")["capabilities"], "install": True, "image_updates": ["stack/db"]}
+    db = {**DB, "services": ["stack/db"]}
+
+    def host(installable_id: str) -> dict[str, Any]:
+        view = {**containers_view([db], 1), "installable": 1, "installable_id": installable_id}
+        return host_view("echo", containers=view, capabilities=caps)
+
+    fake_hub.hosts["echo"] = host("aaaaaaaa")
+    await setup(hass, entry)
+    eid = "update.vordr_echo_containers"
+    assert hass.states.get(eid).attributes["latest_version"] == "1 outdated, 1 old enough · aaaaaaaa"
+    await hass.services.async_call("update", "skip", {"entity_id": eid}, blocking=True)
+    assert hass.states.get(eid).state == STATE_OFF
+    await fake_hub.push_host(host("bbbbbbbb"))
+    await wait_until(lambda: hass.states.get(eid).state == STATE_ON)
+    assert hass.states.get(eid).attributes["latest_version"] == "1 outdated, 1 old enough · bbbbbbbb"

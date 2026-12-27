@@ -139,8 +139,14 @@ In einer PowerShell **als Administrator**:
 .\vordr-agent-windows-amd64.exe install-service --config .\agent.yaml
 ```
 
-`install-service` prüft zuerst `agent.yaml`, die Leitstelle und ihren Schlüssel (wie `install-agent.sh`) und eine schon
-installierte `agent.yaml`; bis dahin ändert es nichts. Danach erledigt es alles Weitere in einem Schritt:
+`install-service` prüft zuerst `agent.yaml`, die Ordner, die der Dienst liest, die Leitstelle und ihren Schlüssel (wie
+`install-agent.sh`) und eine schon installierte `agent.yaml`; bis dahin ändert es nichts. Einen Ordner, der schon da
+ist (`%ProgramData%\vordr`, `state_dir`, `%ProgramFiles%\Vordr`), übernimmt es nur, wenn er SYSTEM oder den
+Administratoren gehört und kein anderes Konto ihn, etwas darin oder einen Ordner darüber ändern darf. Sonst lehnt es
+mit `folder_not_safe` ab und nennt, was es gefunden hat: den Ordner wegschieben und `install-service` noch einmal
+starten, es legt ihn selbst an; eine selbst hineingeschobene Datei kommt als Kopie zurück. Von Hand ergänzte Rechte in
+`%ProgramData%\vordr` und `state_dir` entfernt jedes `install-service`. Danach erledigt es alles Weitere in einem
+Schritt:
 Binary nach `%ProgramFiles%\Vordr`, `agent.yaml` nach `%ProgramData%\vordr` (nur SYSTEM und Administratoren),
 PowerShell 7 und das PowerShell-Modul `Microsoft.WinGet.Client` für alle Benutzer, Dienst `vordr-agent` unter
 LocalSystem. PowerShell 7 braucht der Dienst, weil das Modul als LocalSystem nur dort läuft; die Store-Fassung im
@@ -172,6 +178,15 @@ bleibt es mit dem Grund sichtbar. Einen Eintrag, der kein installiertes Paket tr
 `winget_hold_not_installed`. `winget pin add` in der eigenen Shell leistet das nicht: winget führt Pins je Konto, und
 der Dienst läuft unter LocalSystem. Für das eigene `winget upgrade`, das die `agent.yaml` nicht kennt, bleibt ein
 solcher Pin sinnvoll.
+
+Pakete des Stores (ADR-0275): Windows lässt keinen Dienst ein MSIX-Paket installieren, das Format des Microsoft Store.
+Der Agent lässt solche Updates aus und nennt sie im Fakt `winget_msix_not_by_service` (`vordr-agent check`). Der Store
+aktualisiert sie für jeden Benutzer, oder `winget upgrade` in der eigenen Shell des Benutzers.
+
+Mit `install.msix_in_user_session: true` in der `agent.yaml` aktualisiert der Dienst sie selbst, in der Sitzung der
+angemeldeten Person und mit deren Rechten (ADR-0276). Solange niemand angemeldet ist, warten sie. Eine offene App kann
+durch ihr Update geschlossen werden. Der Fakt `winget_user_session` sagt, ob jemand angemeldet war und winget dort
+geantwortet hat.
 
 Windows Update (ADR-0086): Der Agent meldet auch die Software-Updates von Windows Update, ohne Treiber, Funktions-,
 Definitions- (Defender holt sie selbst) und optionale Updates; Sicherheitsupdates zählen wie unter Linux. Der Knopf

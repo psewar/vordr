@@ -127,7 +127,7 @@ func vetAll(flagged map[string][]string) Vetter {
 func venvLocation(t *testing.T) (Location, string) {
 	venv := filepath.Join(t.TempDir(), "venv")
 	write(t, filepath.Join(venv, "pyvenv.cfg"), "")
-	write(t, filepath.Join(venv, "bin", "python"), "")
+	write(t, pythonOf(venv), "")
 	site := filepath.Join(venv, "lib", "python3.11", "site-packages")
 	distInfo(t, site, "requests", "2.31.0", "urllib3")
 	distInfo(t, site, "urllib3", "2.2.2")
@@ -345,6 +345,17 @@ func TestUpdateRefusals(t *testing.T) {
 	}
 }
 
+// fakeNpm lets the update find an npm: a file where the program would be, for which fakePM answers. An update starts
+// nothing it has not judged (ADR-0282), so the name has to lead somewhere.
+func fakeNpm(t *testing.T) string {
+	t.Helper()
+	npm := filepath.Join(t.TempDir(), "bin", "npm")
+	write(t, npm, "")
+	NpmCommand = func() (string, []string, bool) { return npm, nil, true }
+	t.Cleanup(func() { NpmCommand = npmCommand })
+	return npm
+}
+
 func npmGlobal(t *testing.T) (Location, string) {
 	nm := filepath.Join(t.TempDir(), "usr", "lib", "node_modules")
 	npmPkg(t, filepath.Join(nm, "@example", "nodes"), "@example/nodes", "4.1.0")
@@ -353,8 +364,7 @@ func npmGlobal(t *testing.T) (Location, string) {
 }
 
 func TestNpmUpdate(t *testing.T) {
-	NpmCommand = func() (string, []string, bool) { return "npm", nil, true }
-	defer func() { NpmCommand = npmCommand }()
+	fakeNpm(t)
 	plan := map[string]string{"@example/nodes": "5.0.1", "debug": "4.4.2"}
 
 	// debug 4.4.2 in the tree is malware (8 September 2025): the hub flags it, nothing is installed.
@@ -427,8 +437,7 @@ func TestNpmUpdate(t *testing.T) {
 // npm and a fix the hub named (ADR-0111): --before moves to the shorter age, so that chalk 5.6.2 (three days old) can
 // be resolved, and the resolved plan is checked: a dependency younger than the minimum age stops the run.
 func TestNpmSecurityFix(t *testing.T) {
-	NpmCommand = func() (string, []string, bool) { return "npm", nil, true }
-	defer func() { NpmCommand = npmCommand }()
+	fakeNpm(t)
 	day := 24 * time.Hour
 	for _, c := range []struct {
 		name string
@@ -473,8 +482,7 @@ func TestNpmSecurityFix(t *testing.T) {
 
 // An npm folder with a lock file: only what the update changes is the plan; the rest was vetted before (11.2).
 func TestNpmDirPlanIsTheDifference(t *testing.T) {
-	NpmCommand = func() (string, []string, bool) { return "npm", nil, true }
-	defer func() { NpmCommand = npmCommand }()
+	fakeNpm(t)
 	dir := filepath.Join(t.TempDir(), ".node-red")
 	write(t, filepath.Join(dir, "package.json"), `{"dependencies":{"@example/nodes":"^4"}}`)
 	npmPkg(t, filepath.Join(dir, "node_modules", "@example", "nodes"), "@example/nodes", "4.1.0")

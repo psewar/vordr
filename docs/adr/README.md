@@ -307,4 +307,14 @@ Generated from the files by `python3 docs/adr/check_index.py --write`. `build.sh
 | [0271](0271-an-agent-in-a-container-on-a-nas-reads-the-device-from-its-own-files.md) | An agent in a container on a NAS reads the device from its own files | proposed | 2026-12-23 |
 | [0272](0272-container-images-through-an-allowlist-proxy-read-from-the-list-alone.md) | Container images through an allowlist proxy, read from the list alone | proposed | 2026-12-23 |
 | [0273](0273-an-agent-in-a-container-updates-itself-under-a-supervisor.md) | An agent in a container updates itself under a supervisor | proposed | 2026-12-23 |
+| [0274](0274-the-version-of-an-update-entity-names-what-its-button-would-take.md) | The version of an update entity names what its button would take | accepted | 2026-12-24 |
+| [0275](0275-the-windows-service-leaves-msix-packages-to-the-user.md) | The Windows service leaves MSIX packages to the user | accepted | 2026-12-26 |
+| [0276](0276-the-service-updates-msix-packages-in-the-users-session-where-agent-yaml-allows-it.md) | The service updates MSIX packages in the user's session where agent.yaml allows it | accepted | 2026-12-26 |
+| [0277](0277-a-host-speaks-only-for-itself-and-a-waiting-host-for-nothing.md) | A host speaks only for itself, and a waiting host for nothing | accepted | 2026-12-23 |
+| [0278](0278-one-hosts-reports-cost-no-other-host-its-view.md) | One host's reports cost no other host its view | accepted | 2026-12-23 |
+| [0279](0279-what-changes-a-host-needs-an-administrator-of-home-assistant.md) | What changes a host needs an administrator of Home Assistant | accepted | 2026-12-23 |
+| [0280](0280-the-agent-reads-only-regular-files-and-waits-for-none.md) | The agent reads only regular files, and waits for none | accepted | 2026-12-23 |
+| [0281](0281-a-waiting-command-is-decided-again-when-its-turn-comes.md) | A waiting command is decided again when its turn comes | accepted | 2026-12-23 |
+| [0282](0282-a-package-update-starts-nothing-that-another-account-can-change.md) | A package update starts nothing that another account can change | accepted | 2026-12-23 |
+| [0283](0283-the-windows-service-install-takes-over-no-folder-another-account-controls.md) | The Windows service install takes over no folder another account controls | accepted | 2026-12-23 |
 <!-- adr-index:end -->

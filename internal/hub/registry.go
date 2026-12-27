@@ -210,12 +210,13 @@ func (r *Registry) Admit(h wire.Hello, fingerprint string, now time.Time, maxPen
 }
 
 // SetLastInstall records the start of a run that wrote the agent's journal, from its final status (ADR-0110), and from
-// when the agent takes the next one, if it says so (next, ADR-0230).
+// when the agent takes the next one, if it says so (next, ADR-0230). Only for an approved host, as SetPower: a host that
+// waits writes nothing into the register (ADR-0277).
 func (r *Registry) SetLastInstall(node string, at time.Time, next *time.Time) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	e := r.nodes[node]
-	if e == nil || (sameTime(e.LastInstall, &at) && sameTime(e.NextInstall, next)) {
+	if e == nil || e.State != wire.StateApproved || (sameTime(e.LastInstall, &at) && sameTime(e.NextInstall, next)) {
 		return nil
 	}
 	e.LastInstall, e.NextInstall = &at, next

@@ -124,8 +124,7 @@ func depsUpdater(pm CommandRunner, vet Vetter) *Updater {
 // whose newest allowed release is flagged too stays, and the plan is made again without it; one that no release moves
 // is named with what pins it. Nothing runs install scripts, and only the dependencies with findings are touched.
 func TestRefreshDepsMovesOnlyWhatHasFindings(t *testing.T) {
-	NpmCommand = func() (string, []string, bool) { return "npm", nil, true }
-	defer func() { NpmCommand = npmCommand }()
+	fakeNpm(t)
 	loc, pm := depsFolder(t)
 	var asked [][]protocol.VetPackage
 	vet := func(ctx context.Context, eco versions.Ecosystem, entries []protocol.VetPackage) (protocol.Vet, bool) {
@@ -159,8 +158,7 @@ func TestRefreshDepsMovesOnlyWhatHasFindings(t *testing.T) {
 // What an update would bring along beyond the named dependencies is no single dependency to leave out: a finding there
 // stops the run before anything changes.
 func TestRefreshDepsStopsOnAFlaggedNewcomer(t *testing.T) {
-	NpmCommand = func() (string, []string, bool) { return "npm", nil, true }
-	defer func() { NpmCommand = npmCommand }()
+	fakeNpm(t)
 	loc, pm := depsFolder(t)
 	pm.extra = map[string]map[string]string{"pkg-a": {"forwarded": "0.2.0"}}
 	flagged := map[string][]string{"pkg-a 2.0.7": {"GHSA-a"}, "forwarded 0.2.0": {"MAL-1"}}
@@ -178,8 +176,7 @@ func TestRefreshDepsStopsOnAFlaggedNewcomer(t *testing.T) {
 
 // The location is read again: a planned entry that is not installed afterwards fails the run, whatever npm said.
 func TestRefreshDepsChecksWhatIsInstalled(t *testing.T) {
-	NpmCommand = func() (string, []string, bool) { return "npm", nil, true }
-	defer func() { NpmCommand = npmCommand }()
+	fakeNpm(t)
 	loc, pm := depsFolder(t)
 	pm.skip = "pkg-a"
 	res := depsUpdater(pm, vetAll(depsFlagged)).RefreshDeps(context.Background(), loc, func() error { return nil })
@@ -190,8 +187,7 @@ func TestRefreshDepsChecksWhatIsInstalled(t *testing.T) {
 
 // Nothing with a finding: no plan, no npm. A folder without a lock file, global npm: not refreshable (step 1).
 func TestRefreshDepsOnlyWhereItCan(t *testing.T) {
-	NpmCommand = func() (string, []string, bool) { return "npm", nil, true }
-	defer func() { NpmCommand = npmCommand }()
+	fakeNpm(t)
 	loc, pm := depsFolder(t)
 	res := depsUpdater(pm, vetAll(nil)).RefreshDeps(context.Background(), loc, func() error { return nil })
 	if res.Code != protocol.CodeOK || res.Detail != "no dependency here has a finding" || len(pm.calls) != 0 {
@@ -214,8 +210,7 @@ func TestRefreshDepsOnlyWhereItCan(t *testing.T) {
 
 // The dry run: named by the operator, planned like the real run, nothing installed and no hub asked.
 func TestPlanDepsChangesNothing(t *testing.T) {
-	NpmCommand = func() (string, []string, bool) { return "npm", nil, true }
-	defer func() { NpmCommand = npmCommand }()
+	fakeNpm(t)
 	loc, pm := depsFolder(t)
 	res := depsUpdater(pm, nil).PlanDeps(context.Background(), loc, []string{"pkg-a", "lib-c"})
 	if res.Code != protocol.CodeOK || !slices.Equal(res.Changed, []string{"pkg-a 2.0.7 -> 2.0.8"}) ||

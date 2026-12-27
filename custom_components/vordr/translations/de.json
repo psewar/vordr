@@ -273,6 +273,7 @@
               "no_report": "Meldet keine Prüfungen mehr",
               "malicious_package": "Schädliches Paket installiert",
               "vulnerable_package": "Verwundbares Paket installiert",
+              "view_too_large": "Meldet mehr, als die Leitstelle weitergibt",
               "ok_reboot_required": "OK, Neustart nötig",
               "rejected_invalid_job": "Abgelehnt: ungültiger Auftrag",
               "rejected_scope_not_allowed": "Abgelehnt: Umfang nicht erlaubt",
@@ -294,6 +295,7 @@
               "precheck_version_too_new": "Version zu neu",
               "precheck_vetting_unavailable": "Leitstelle konnte den Plan nicht prüfen",
               "precheck_not_from_registry": "Paket nicht aus der Registry",
+              "precheck_writable_by_others": "Andere können den Ort ändern",
               "failed_package_manager": "Paketverwaltung gescheitert",
               "failed_verification": "Nachprüfung gescheitert",
               "failed_health": "Prüfung nach dem Update gescheitert",
@@ -323,6 +325,7 @@
               "no_report": "Agent-Log ansehen",
               "malicious_package": "Paket entfernen und den Rechner als kompromittiert behandeln",
               "vulnerable_package": "Paket auf eine behobene Version aktualisieren",
+              "view_too_large": "Ereignisprotokoll der Leitstelle lesen (host_view_cut) und den Host prüfen",
               "ok_reboot_required": "Neustart im Fenster oder per Knopf",
               "rejected_invalid_job": "Leitstelle und Uhrzeit prüfen – das kann auf einen Angriff hinweisen",
               "rejected_scope_not_allowed": "Richtlinie des Hosts prüfen",
@@ -344,6 +347,7 @@
               "precheck_version_too_new": "Warten, bis das Release alt genug ist",
               "precheck_vetting_unavailable": "Schwachstellendaten der Leitstelle prüfen",
               "precheck_not_from_registry": "Ansehen, wohin die Abhängigkeit zeigt; einen solchen Ort von Hand aktualisieren",
+              "precheck_writable_by_others": "Anderen Konten das Schreibrecht nehmen oder den Ort mit dem Grund in der agent.yaml des Hosts nennen (packages.update_writable_by_others)",
               "failed_package_manager": "Auszug im letzten Lauf lesen",
               "failed_verification": "Auszug im letzten Lauf lesen",
               "failed_health": "Den im Lauf genannten Dienst ansehen",
@@ -395,6 +399,7 @@
               "precheck_version_too_new": "Version zu neu",
               "precheck_vetting_unavailable": "Leitstelle konnte den Plan nicht prüfen",
               "precheck_not_from_registry": "Paket nicht aus der Registry",
+              "precheck_writable_by_others": "Andere können den Ort ändern",
               "failed_package_manager": "Paketverwaltung gescheitert",
               "failed_verification": "Nachprüfung gescheitert",
               "failed_health": "Prüfung nach dem Update gescheitert",
@@ -486,6 +491,7 @@
           "precheck_version_too_new": "Version zu neu",
           "precheck_vetting_unavailable": "Leitstelle konnte den Plan nicht prüfen",
           "precheck_not_from_registry": "Paket nicht aus der Registry",
+          "precheck_writable_by_others": "Andere können den Ort ändern",
           "failed_package_manager": "Paketverwaltung gescheitert",
           "failed_verification": "Nachprüfung gescheitert",
           "failed_health": "Prüfung nach dem Update gescheitert",
@@ -721,6 +727,7 @@
   },
   "exceptions": {
     "command_refused": { "message": "{node}: Die Leitstelle hat den Befehl nicht ausgeführt ({code})." },
+    "needs_admin": { "message": "Das darf nur ein Administrator von Home Assistant starten." },
     "refresh_dependencies_unsupported": {
       "message": "{node}: Die Abhängigkeiten von {location} lassen sich nicht auffrischen (bisher nur npm-Ordner mit Lock-Datei, und ein Agent ab 0.12.0)."
     },
@@ -998,6 +1005,10 @@
       "title": "Vördr: Verwundbares Paket auf {node}",
       "description": "Installierte Pakete haben laut OSV bekannte Schwachstellen: {packages}.\n\nNächster Schritt: Paket auf eine behobene Version aktualisieren."
     },
+    "problem_view_too_large": {
+      "title": "Vördr: {node} meldet mehr, als die Leitstelle weitergibt",
+      "description": "Was dieser Host meldet, ergibt eine Ansicht, die grösser ist, als die Leitstelle an Home Assistant schickt. Damit die anderen Hosts sichtbar bleiben, lässt die Leitstelle weg, was {node} meldet: seine Updates, sein Neustartbedarf, seine Pakete und seine Befunde sind hier unbekannt, bis seine Meldungen kleiner sind. Was ein Host meldet, bleibt weit unter dieser Grenze.\n\nNächster Schritt: Ereignisprotokoll der Leitstelle lesen (host_view_cut) und den Host prüfen."
+    },
     "problem_ok_reboot_required": {
       "title": "Vördr: Update-Problem auf {node}",
       "description": "OK, Neustart nötig.\n\nNächster Schritt: Neustart im Fenster oder per Knopf."
@@ -1081,6 +1092,10 @@
     "problem_precheck_not_from_registry": {
       "title": "Vördr: Update-Problem auf {node}",
       "description": "Paket nicht aus der Registry.\n\nNächster Schritt: Ansehen, wohin die Abhängigkeit zeigt; einen solchen Ort von Hand aktualisieren."
+    },
+    "problem_precheck_writable_by_others": {
+      "title": "Vördr: Update-Problem auf {node}",
+      "description": "Andere können den Ort ändern.\n\nNächster Schritt: Anderen Konten das Schreibrecht nehmen oder den Ort mit dem Grund in der agent.yaml des Hosts nennen (packages.update_writable_by_others)."
     },
     "problem_failed_package_manager": {
       "title": "Vördr: Update-Problem auf {node}",

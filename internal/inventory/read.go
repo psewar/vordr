@@ -127,7 +127,7 @@ func readPython(loc *Location) {
 
 // readMetadata reads the header of a METADATA/PKG-INFO file (email header format): Name, Version, Requires-Dist.
 func readMetadata(path string) (dist, bool) {
-	f, err := os.Open(path)
+	f, err := openRegular(path)
 	if err != nil {
 		return dist{}, false
 	}
@@ -192,7 +192,7 @@ type packageJSON struct {
 }
 
 func readPackageJSON(path string) (packageJSON, bool) {
-	f, err := os.Open(path)
+	f, err := openRegular(path)
 	if err != nil {
 		return packageJSON{}, false
 	}

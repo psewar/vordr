@@ -30,7 +30,8 @@ func TestTheListScriptFindsOlderCopies(t *testing.T) {
 	for _, p := range rep.Packages {
 		pending = append(pending, p.Name)
 	}
-	if want := []string{"Example.Single", "Example.Behind", "Example.Two", "Example.Error"}; !slices.Equal(pending, want) ||
+	if want := []string{"Example.Single", "Example.Behind", "Example.Two", "Example.Error",
+		"Example.Msix", "Example.MsixInZip"}; !slices.Equal(pending, want) ||
 		rep.Pending != len(want) || rep.State != protocol.SourceUpdatesAvailable {
 		t.Errorf("pending: %v (%d, %s %s), want %v", pending, rep.Pending, rep.State, rep.Detail, want)
 	}
@@ -40,5 +41,27 @@ func TestTheListScriptFindsOlderCopies(t *testing.T) {
 	}
 	if got := rep.Facts["winget_unknown_version"]; got != "Example.Unknown" {
 		t.Errorf("unknown version: %q", got)
+	}
+	if got, ok := rep.Facts[winget.FactMSIXNotByService]; ok {
+		t.Errorf("a signed-in user installs MSIX packages, the report names %q", got)
+	}
+}
+
+// As the service the same list leaves out what would come as an MSIX package, also one inside an archive. Where winget
+// does not say what the installer is, the update stays pending (ADR-0275).
+func TestTheListScriptFindsMSIXPackages(t *testing.T) {
+	w := &winget.Winget{Run: inPowerShell{t}, PowerShell: `C:\Program Files\PowerShell\7\pwsh.exe`, Elevated: true, System: true,
+		Now: time.Now, Pending: func() source.Reboot { return source.Reboot{} }}
+	rep := w.Check(t.Context())
+	var pending []string
+	for _, p := range rep.Packages {
+		pending = append(pending, p.Name)
+	}
+	if want := []string{"Example.Single", "Example.Behind", "Example.Two", "Example.Error"}; !slices.Equal(pending, want) ||
+		rep.Pending != len(want) {
+		t.Errorf("pending: %v (%d, %s %s), want %v", pending, rep.Pending, rep.State, rep.Detail, want)
+	}
+	if got := rep.Facts[winget.FactMSIXNotByService]; got != "Example.Msix, Example.MsixInZip" {
+		t.Errorf("MSIX packages: %q", got)
 	}
 }

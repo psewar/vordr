@@ -225,7 +225,13 @@ def test_every_run_code_is_placed() -> None:
     signals and the decisions of Vördr's rules are never explained by an AI."""
     assert set(CODES) == ax.EXPLAINED | ax.NOT_EXPLAINED
     assert not ax.EXPLAINED & ax.NOT_EXPLAINED
-    security = {"precheck_hash_mismatch", "failed_target_tls", "failed_target_hostkey", "precheck_version_flagged"}
+    security = {
+        "precheck_hash_mismatch",
+        "precheck_writable_by_others",
+        "failed_target_tls",
+        "failed_target_hostkey",
+        "precheck_version_flagged",
+    }
     assert security <= ax.NOT_EXPLAINED
     assert not {c for c in ax.EXPLAINED if c.startswith(("ok", "rejected_"))}
 

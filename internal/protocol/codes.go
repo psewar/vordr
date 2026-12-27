@@ -95,10 +95,14 @@ const (
 	CodePrecheckVersionTooNew      Code = "precheck_version_too_new"
 	CodePrecheckVettingUnavailable Code = "precheck_vetting_unavailable"
 	CodePrecheckNotFromRegistry    Code = "precheck_not_from_registry"
-	CodeFailedPackageManager       Code = "failed_package_manager"
-	CodeFailedVerification         Code = "failed_verification"
-	CodeFailedHealth               Code = "failed_health" // the run went through, but a check from agent.yaml health: fails
-	CodeFailedWindowsUpdate        Code = "failed_windows_update"
+	// CodePrecheckWritableByOthers: an account other than the one the pip/npm update runs as can change the location,
+	// a program the update starts or a folder above them, or the agent could not tell (ADR-0282); nothing of the
+	// location was started.
+	CodePrecheckWritableByOthers Code = "precheck_writable_by_others"
+	CodeFailedPackageManager     Code = "failed_package_manager"
+	CodeFailedVerification       Code = "failed_verification"
+	CodeFailedHealth             Code = "failed_health" // the run went through, but a check from agent.yaml health: fails
+	CodeFailedWindowsUpdate      Code = "failed_windows_update"
 	// A proxy instance's appliance (design/proxy-agent.md, ADR-0089): the device refused the service account; the
 	// device's certificate does not match the pinned fingerprint or name (someone may be in between); taking or
 	// checking the configuration backup failed (ADR-0090). Over SSH (ADR-0094): the device does not offer the pinned
@@ -161,6 +165,8 @@ var codes = []struct {
 	{CodePrecheckVettingUnavailable, true},
 	// Code from outside the registry: someone has to look at where the dependency points.
 	{CodePrecheckNotFromRegistry, true},
+	// Someone else decides what an update would run with the agent's rights: someone has to look at who may write.
+	{CodePrecheckWritableByOthers, true},
 	{CodeFailedPackageManager, true},
 	{CodeFailedVerification, true},
 	{CodeFailedHealth, true},

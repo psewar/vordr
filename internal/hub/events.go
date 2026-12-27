@@ -96,12 +96,16 @@ func (e *Events) append(line []byte) {
 }
 
 func (e *Events) record(node, event string, fields map[string]any) []byte {
-	rec := map[string]any{"time": e.now().UTC().Format(time.RFC3339), "event": event}
-	if node != "" {
-		rec["node"] = node
-	}
+	rec := make(map[string]any, len(fields)+3)
 	for k, v := range fields {
 		rec[k] = v
+	}
+	// Last, so that no field takes their place: a report names its sources itself, and a line whose time, event or node
+	// is something else is one no reader finds (ADR-0277).
+	delete(rec, "node")
+	rec["time"], rec["event"] = e.now().UTC().Format(time.RFC3339), event
+	if node != "" {
+		rec["node"] = node
 	}
 	line, _ := json.Marshal(rec)
 	return append(line, '\n')

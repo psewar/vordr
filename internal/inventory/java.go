@@ -40,12 +40,12 @@ func readJava(loc *Location) {
 		if !e.Type().IsRegular() || !isJavaArchive(e.Name()) {
 			continue
 		}
-		zr, err := zip.OpenReader(filepath.Join(loc.Path, e.Name()))
+		zr, done, err := openArchive(filepath.Join(loc.Path, e.Name()))
 		if err != nil {
 			continue
 		}
-		top, nested := archiveArtifacts(&zr.Reader, true)
-		_ = zr.Close()
+		top, nested := archiveArtifacts(zr, true)
+		done()
 		own, ok := ownArtifact(e.Name(), top)
 		via := strings.TrimSuffix(strings.TrimSuffix(e.Name(), ".jar"), ".war")
 		if ok {
@@ -163,7 +163,7 @@ func isJavaFolder(dir string) bool {
 		if !e.Type().IsRegular() || !isJavaArchive(e.Name()) {
 			continue
 		}
-		zr, err := zip.OpenReader(filepath.Join(dir, e.Name()))
+		zr, done, err := openArchive(filepath.Join(dir, e.Name()))
 		if err != nil {
 			continue
 		}
@@ -174,7 +174,7 @@ func isJavaFolder(dir string) bool {
 				break
 			}
 		}
-		_ = zr.Close()
+		done()
 		if found {
 			return true
 		}

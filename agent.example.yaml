@@ -30,6 +30,9 @@ install:
   # Assistant shows the reason. A winget pin of your own account does not hold them here: the agent runs as LocalSystem.
   # hold:                           # at most 64; package: the winget id; reason: required, at most 255 bytes
   #   - {source: winget-package, package: Example.BackupClient, reason: "its server stays on 2.x"}
+  # Windows: MSIX packages (the format of the store) install only for a user, never for the service (ADR-0275). true: the
+  # service has winget update them in the session of whoever is signed in, with that user's rights (ADR-0276).
+  # msix_in_user_session: false
 
 reboot:
   allowed: false
@@ -92,6 +95,13 @@ packages:
                                         # services-*]); only virtual environments and npm; none by default
   allow_scripts: []                     # npm locations whose install scripts may run during an update
   allow_sdist: []                       # Python locations that may build from source distributions
+  update_writable_by_others: []         # an update starts nothing where an account other than the one it runs as
+                                        # (on Linux the location's owner, on Windows the agent's) and the host's
+                                        # administrators can change the location, a program the update starts or a
+                                        # folder above them: precheck_writable_by_others (ADR-0282). A location
+                                        # named here is updated all the same, and the agent logs what it found with
+                                        # the reason. One location of update per entry, by its id, no pattern, e.g.
+                                        # [{location: node-red, reason: the host has no other account}]
   containers: false                     # also report the images of running containers (Docker Engine socket) and,
                                         # with outdated, ask their registries anonymously for rebuilds and newer tags
                                         # of the same form; Linux only (ADR-0113). Only reported, unless

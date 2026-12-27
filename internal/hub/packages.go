@@ -680,11 +680,16 @@ func (p *Packages) View(node string) *wire.PackagesView {
 		if db == nil {
 			known = known && len(loc.Packages) == 0
 		}
+		var targets []target // what an update of the location would take now
 		for _, pkg := range loc.Packages {
 			if pkg.Latest != "" {
 				outdated++
 				lv.Outdated++
-				updates = append(updates, updateView(loc.ID, pkg, db))
+				u := updateView(loc.ID, pkg, db)
+				if updateReady(u) {
+					targets = append(targets, target{u.Name, cmp.Or(u.Fix, u.Candidate)})
+				}
+				updates = append(updates, u)
 			}
 			if db == nil {
 				continue
@@ -717,6 +722,9 @@ func (p *Packages) View(node string) *wire.PackagesView {
 			}
 			findings = append(findings, fv)
 		}
+		if inv.OutdatedAt != nil {
+			lv.InstallableID = installableID(targets)
+		}
 		v.Locations = append(v.Locations, lv)
 	}
 	if known {
@@ -736,9 +744,8 @@ func (p *Packages) View(node string) *wire.PackagesView {
 		v.Outdated, v.OutdatedAt, v.MinAgeDays = &outdated, inv.OutdatedAt, inv.MinAgeDays
 		v.MinAgeDaysSecurity = inv.MinAgeDaysSecurity
 		// Those an update can take now first; then those that wait (too new, or the candidate is flagged).
-		ready := func(u wire.UpdateView) bool { return u.Fix != "" || u.Candidate != "" && len(u.CandidateFlagged) == 0 }
 		slices.SortStableFunc(updates, func(a, b wire.UpdateView) int {
-			ra, rb := ready(a), ready(b)
+			ra, rb := updateReady(a), updateReady(b)
 			switch {
 			case ra && !rb:
 				return -1
@@ -797,6 +804,12 @@ func updateView(loc string, pkg inventory.Package, db *osv.DB) wire.UpdateView {
 	}
 	uv.Fix = fixOf(pkg, db)
 	return uv
+}
+
+// updateReady: an update would take the package now - a fix at the shorter minimum age (ADR-0111), or a candidate
+// OSV does not flag.
+func updateReady(u wire.UpdateView) bool {
+	return u.Fix != "" || u.Candidate != "" && len(u.CandidateFlagged) == 0
 }
 
 // fixOf: the security candidate, when it is a fix (ADR-0111) - the installed version has an advisory and the

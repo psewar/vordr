@@ -26,8 +26,10 @@ import (
 
 var requestIDPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
 
-// maxCommandLen bounds the command string; the longest valid one is install_app:<id>.
-const maxCommandLen = 80
+// maxCommandLen bounds the command string, above the longest one a scope takes: install_pkg:<location>/<name> with a
+// scoped name has 361 bytes (protocol.PackageNamePattern). A longer one is no command of any client; one within the
+// bound that names nothing is answered with its code (TestTheLongestCommandsAreAnswered).
+const maxCommandLen = 512
 
 // A command with a reason to run outside the window (ADR-0087): AdminBadReason, the reason is blank, too long or
 // holds control characters; AdminOutsideWindowUnsupported, the host's agent does not take such jobs yet (older than
@@ -382,7 +384,18 @@ func (s *Server) haCommand(sess *haSession, c wire.Command) wire.CommandResult {
 		// Another run on this host is still going: the command waits for it (queue.go). The backup check above holds
 		// for it; the wait is minutes. The queue keeps only the person's own reason, so that one given later still
 		// replaces the button's.
-		q := queuedJob{verb: verb, scope: scope, by: by, outsideWindow: c.Reason, start: start}
+		// Who may start it is decided again when its turn comes, on the register as it is then (ADR-0281): a client
+		// that lost its approval or its role while the command waited starts nothing any more.
+		q := queuedJob{verb: verb, scope: scope, by: by, outsideWindow: c.Reason, start: func() (*SentJob, AdminCode) {
+			client, ok := s.approvedClient(sess)
+			switch {
+			case !ok:
+				return nil, AdminClientNotApproved
+			case !RoleAllows(client.Role, verb):
+				return nil, AdminRoleForbids
+			}
+			return start()
+		}}
 		if code := s.enqueue(c.Node, q); code != AdminOK {
 			return refused(code)
 		}
@@ -469,30 +482,33 @@ func (s *Server) syncHA(sess *haSession) error {
 			nodes = append(nodes, e.Node)
 		}
 	}
+	hubJSON := mustJSON(hub)
+	// Within what a client reads, whatever the hosts report (ADR-0278).
+	sent := s.fitForClients(views, len(hubJSON))
 	if !sess.synced {
 		snap := wire.Snapshot{T: wire.TSnapshot, Hub: hub, Hosts: []wire.HostView{}}
 		for _, n := range nodes {
-			snap.Hosts = append(snap.Hosts, views[n])
+			snap.Hosts = append(snap.Hosts, sent[n].view)
 		}
 		if err := sess.conn.Send(snap); err != nil {
 			return err
 		}
 		sess.hosts = map[string]string{}
-		for n, v := range views {
-			sess.hosts[n] = mustJSON(v)
+		for n, sv := range sent {
+			sess.hosts[n] = sv.json
 		}
-		sess.hub, sess.synced = mustJSON(hub), true
+		sess.hub, sess.synced = hubJSON, true
 		return nil
 	}
 	for _, n := range nodes {
-		j := mustJSON(views[n])
-		if sess.hosts[n] == j {
+		sv := sent[n]
+		if sess.hosts[n] == sv.json {
 			continue
 		}
-		if err := sess.conn.Send(wire.HostMsg{T: wire.THost, Host: views[n]}); err != nil {
+		if err := sess.conn.Send(wire.HostMsg{T: wire.THost, Host: sv.view}); err != nil {
 			return err
 		}
-		sess.hosts[n] = j
+		sess.hosts[n] = sv.json
 	}
 	var gone []string
 	for n := range sess.hosts {
@@ -507,11 +523,11 @@ func (s *Server) syncHA(sess *haSession) error {
 		}
 		delete(sess.hosts, n)
 	}
-	if j := mustJSON(hub); j != sess.hub {
+	if hubJSON != sess.hub {
 		if err := sess.conn.Send(wire.HubMsg{T: wire.THub, Hub: hub}); err != nil {
 			return err
 		}
-		sess.hub = j
+		sess.hub = hubJSON
 	}
 	return nil
 }

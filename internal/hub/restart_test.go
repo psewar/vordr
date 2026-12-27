@@ -42,7 +42,7 @@ func (f *restartFixture) listening(t *testing.T) {
 	t.Helper()
 	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(time.Millisecond) {
 		f.srv.mu.Lock()
-		ok := f.srv.successors["u1"] != nil
+		ok := f.srv.successors[successor{"h", "u1"}] != nil
 		f.srv.mu.Unlock()
 		if ok {
 			return

@@ -242,6 +242,20 @@ func TestTheNewestVersionBesideIsNoUpdate(t *testing.T) {
 	}
 }
 
+// An update that comes as an MSIX package is none the service can install: a person does it, and no button offers it
+// (ADR-0275).
+func TestAnMSIXUpdateIsLeftToTheUser(t *testing.T) {
+	f := findingsServer()
+	f.winget.Packages = append(f.winget.Packages,
+		WingetPackage{ID: "7zip.7zip", Name: "7-Zip 23.01 (x64)", Installed: "23.01", Source: "winget", UserOnly: "24.09"})
+	got := check(t, f, Scopes{Allowed: []string{"all"}}, Finding{Software: "7-zip", Vendor: "igor pavlov",
+		Version: "23.01", Paths: []string{`c:\program files\7-zip\7z.exe`}})
+	if r := got.Remedy; r == nil || r.Kind != KindManual || r.Reason != ReasonMSIXUserOnly || r.WingetID != "7zip.7zip" ||
+		r.AvailableVersion != "24.09" || r.Automatable {
+		t.Errorf("remedy: %+v", r)
+	}
+}
+
 // Two copies of one name: the version says which of them a finding is about. The newest one has no update either, but it
 // is not the copy to uninstall.
 func TestCopiesOfOneNameAreToldApartByVersion(t *testing.T) {

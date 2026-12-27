@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/psewar/vordr/internal/identity"
+	"github.com/psewar/vordr/internal/policy"
 )
 
 // What install-service decides and how it changes things, apart from the Windows service manager, so that it is tested
@@ -108,6 +109,41 @@ func lines(b []byte) []string {
 		return nil
 	}
 	return strings.Split(s, "\n")
+}
+
+// serviceChecks is what install-service asks first, and refuses on before it changes anything (exit 2): administrator
+// rights, an agent.yaml that is usable and names a hub, the folders of the service (ADR-0283), and the hub with its
+// key (ADR-0170). The folders come before the hub: hub-check already reads state_dir, and nothing is read from a
+// folder nobody has looked at.
+type serviceChecks struct {
+	elevated   bool
+	folders    folderCheck
+	configDir  string                   // where the service reads agent.yaml
+	programDir string                   // where its binary goes
+	hubCheck   func(cfgPath string) int // hub-check's exit code for the agent.yaml at cfgPath
+}
+
+// run asks in that order. refused is what to print when install-service may not go on; otherwise cfg is the policy of
+// the agent.yaml at cfgPath and folders are the folders to take, which install-service cannot go on without.
+func (s serviceChecks) run(cfgPath string) (cfg policy.Config, folders []serviceFolder, refused []string) {
+	if !s.elevated {
+		return cfg, nil, []string{"install-service: run it as administrator (it creates a LocalSystem service)"}
+	}
+	cfg, issues, found, err := policy.Load(cfgPath)
+	switch {
+	case err != nil || !found || len(issues) > 0:
+		return cfg, nil, []string{"install-service: " + cfgPath + " is not usable - run check-config"}
+	case cfg.Hub.URL == "" || cfg.HubKey() == nil:
+		return cfg, nil, []string{"install-service: " + cfgPath + " needs hub.url and hub.public_key"}
+	}
+	folders = serviceFolders(s.configDir, cfg.StateDir, s.programDir)
+	if lines := s.folders.refusal(folders); lines != nil {
+		return cfg, nil, lines
+	}
+	if refusal := hubCheckRefusal(s.hubCheck(cfgPath), cfgPath); refusal != "" {
+		return cfg, nil, []string{refusal}
+	}
+	return cfg, folders, nil
 }
 
 // step: one change install-service makes. undo puts back what do changed; nil when there is nothing to put back

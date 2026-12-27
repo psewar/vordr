@@ -10,6 +10,9 @@ import (
 // The check and the install run take what agent.yaml holds from the same place (ADR-0229).
 func TestWingetSourceTakesTheHold(t *testing.T) {
 	in := policy.Install{Hold: []policy.Hold{{Source: "winget-package", Package: "Example.BackupClient", Reason: "r"}}}
+	if wingetSource(in).Sessions != nil || wingetSource(policy.Install{MSIXInUserSession: true}).Sessions == nil {
+		t.Error("the users' sessions do not follow install.msix_in_user_session (ADR-0276)")
+	}
 	if held := wingetSource(in).Held; len(held) != 1 || held["example.backupclient"] != "r" {
 		t.Fatalf("held: %v", held)
 	}

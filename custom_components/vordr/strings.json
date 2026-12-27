@@ -273,6 +273,7 @@
               "no_report": "No longer reports checks",
               "malicious_package": "Malicious package installed",
               "vulnerable_package": "Vulnerable package installed",
+              "view_too_large": "Reports more than the hub passes on",
               "ok_reboot_required": "OK, reboot required",
               "rejected_invalid_job": "Rejected: invalid job",
               "rejected_scope_not_allowed": "Rejected: scope not allowed",
@@ -294,6 +295,7 @@
               "precheck_version_too_new": "Version too new",
               "precheck_vetting_unavailable": "Hub could not check the plan",
               "precheck_not_from_registry": "Package not from the registry",
+              "precheck_writable_by_others": "Others can change the location",
               "failed_package_manager": "Package manager failed",
               "failed_verification": "Verification failed",
               "failed_health": "Check after the update failed",
@@ -323,6 +325,7 @@
               "no_report": "Read the agent log",
               "malicious_package": "Remove the package and treat the host as compromised",
               "vulnerable_package": "Update the package to a fixed version",
+              "view_too_large": "Read the hub's event log (host_view_cut) and check the host",
               "ok_reboot_required": "Reboot within the window or with the button",
               "rejected_invalid_job": "Check the hub and the clock – this may point to an attack",
               "rejected_scope_not_allowed": "Check the host policy",
@@ -344,6 +347,7 @@
               "precheck_version_too_new": "Wait until the release is old enough",
               "precheck_vetting_unavailable": "Check the hub's vulnerability data",
               "precheck_not_from_registry": "Look at where the dependency points; update such a location by hand",
+              "precheck_writable_by_others": "Take the write permission from other accounts, or name the location with the reason in the host's agent.yaml (packages.update_writable_by_others)",
               "failed_package_manager": "Read the excerpt of the last run",
               "failed_verification": "Read the excerpt of the last run",
               "failed_health": "Look at the service named in the run",
@@ -395,6 +399,7 @@
               "precheck_version_too_new": "Version too new",
               "precheck_vetting_unavailable": "Hub could not check the plan",
               "precheck_not_from_registry": "Package not from the registry",
+              "precheck_writable_by_others": "Others can change the location",
               "failed_package_manager": "Package manager failed",
               "failed_verification": "Verification failed",
               "failed_health": "Check after the update failed",
@@ -486,6 +491,7 @@
           "precheck_version_too_new": "Version too new",
           "precheck_vetting_unavailable": "Hub could not check the plan",
           "precheck_not_from_registry": "Package not from the registry",
+          "precheck_writable_by_others": "Others can change the location",
           "failed_package_manager": "Package manager failed",
           "failed_verification": "Verification failed",
           "failed_health": "Check after the update failed",
@@ -721,6 +727,7 @@
   },
   "exceptions": {
     "command_refused": { "message": "{node}: the hub did not run the command ({code})." },
+    "needs_admin": { "message": "Only an administrator of Home Assistant may start this." },
     "refresh_dependencies_unsupported": {
       "message": "{node}: the dependencies of {location} cannot be refreshed (so far only npm folders with a lock file, and an agent from 0.12.0 on)."
     },
@@ -998,6 +1005,10 @@
       "title": "Vördr: vulnerable package on {node}",
       "description": "Installed packages have known vulnerabilities according to OSV: {packages}.\n\nNext step: Update the package to a fixed version."
     },
+    "problem_view_too_large": {
+      "title": "Vördr: {node} reports more than the hub passes on",
+      "description": "What this host reports makes a view larger than the hub sends to Home Assistant. So that the other hosts stay visible, the hub leaves out what {node} reports: its updates, its need for a reboot, its packages and its findings are unknown here until its reports are smaller. What a host reports stays far below this bound.\n\nNext step: Read the hub's event log (host_view_cut) and check the host."
+    },
     "problem_ok_reboot_required": {
       "title": "Vördr: update problem on {node}",
       "description": "OK, reboot required.\n\nNext step: Reboot within the window or with the button."
@@ -1081,6 +1092,10 @@
     "problem_precheck_not_from_registry": {
       "title": "Vördr: update problem on {node}",
       "description": "Package not from the registry.\n\nNext step: Look at where the dependency points; update such a location by hand."
+    },
+    "problem_precheck_writable_by_others": {
+      "title": "Vördr: update problem on {node}",
+      "description": "Others can change the location.\n\nNext step: Take the write permission from other accounts, or name the location with the reason in the host's agent.yaml (packages.update_writable_by_others)."
     },
     "problem_failed_package_manager": {
       "title": "Vördr: update problem on {node}",

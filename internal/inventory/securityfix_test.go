@@ -110,8 +110,7 @@ func newestDebug(cands []string, before time.Time) string {
 // dependency must not resolve at the fix's shorter age. The fix goes first, alone, at the shorter age; the rest
 // follows at the minimum age. Without that split, debug 4.3.7 (4 days old) came along and the whole job was refused.
 func TestNpmFixAndOtherPackageInOneJob(t *testing.T) {
-	NpmCommand = func() (string, []string, bool) { return "npm", nil, true }
-	defer func() { NpmCommand = npmCommand }()
+	fakeNpm(t)
 	dir := filepath.Join(t.TempDir(), ".node-red")
 	write(t, filepath.Join(dir, "package.json"), `{"dependencies":{"chalk":"^5","@example/nodes":"^4"}}`)
 	old := map[string]string{"node_modules/chalk": "5.6.0", "node_modules/@example/nodes": "4.1.0",
@@ -164,8 +163,7 @@ func TestNpmFixAndOtherPackageInOneJob(t *testing.T) {
 // A refresh of a named dependency moves every copy of it (review of ADR-0111). Only the release that takes the place
 // of the copy with a finding may be as young as the shorter age; a copy without one keeps the minimum age.
 func TestDepsFixOnlyWhereTheCopyHasAFinding(t *testing.T) {
-	NpmCommand = func() (string, []string, bool) { return "npm", nil, true }
-	defer func() { NpmCommand = npmCommand }()
+	fakeNpm(t)
 	day := 24 * time.Hour
 	for _, c := range []struct {
 		name     string

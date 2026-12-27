@@ -77,8 +77,9 @@ type Server struct {
 	sessions   map[string]*session
 	haSessions map[string]*haSession
 	lastSeen   map[string]time.Time // when a host was last connected (in memory)
-	// successors: jobs whose agent announced its own restart, waiting for the agent that starts next to report.
-	successors map[string]chan wire.JobStatus
+	// successors: jobs whose agent announced its own restart, waiting for the agent that starts next to report. By host
+	// and job: only the host a job went to settles it, whoever else names its id (ADR-0277).
+	successors map[successor]chan wire.JobStatus
 	// queues: commands waiting for the host's running run (queue.go); dispatching: a host whose next one is starting.
 	queues      map[string][]queuedJob
 	dispatching map[string]bool
@@ -138,7 +139,7 @@ func NewServer(reg *Registry, clients *ClientRegistry, events *Events, key *iden
 			RebootAfter: defaultRebootDays * 24 * time.Hour, NoReportAfter: defaultNoReportH * time.Hour},
 		IdlePoll: 5 * time.Second, BusyPatience: 2 * time.Minute, StartupWait: 10 * time.Minute,
 		Version: "dev", sessions: map[string]*session{}, haSessions: map[string]*haSession{},
-		lastSeen: map[string]time.Time{}, successors: map[string]chan wire.JobStatus{},
+		lastSeen: map[string]time.Time{}, successors: map[successor]chan wire.JobStatus{},
 		queues: map[string][]queuedJob{}, dispatching: map[string]bool{}, started: time.Now(),
 		backupSem: make(chan struct{}, 1), backingUp: map[string]bool{}, claims: map[string]*session{},
 		conns: map[*wire.Conn]struct{}{},
@@ -330,8 +331,9 @@ func (s *Server) features() []string {
 // vet answers an agent's plan of a pip/npm update (design 11.4) with a statement signed like a job. Only for a run
 // of that host that is an update of packages or a refresh of dependencies (ADR-0104: there it also names which
 // installed dependencies have findings); anything else gets "no_running_update" - the agent then refuses. A request out
-// of bounds is refused whole before anything else (refuseVet, ADR-0196). A host that is not approved has no run: it
-// gets "no_running_update" and logs nothing, as none of its messages does.
+// of bounds is refused whole before anything else (refuseVet, ADR-0196). A host that is not approved has no run: its
+// request does not get this far over the tunnel (loop, ADR-0277); asked here all the same, it gets "no_running_update"
+// and logs nothing.
 //
 // sign is the hub key's signature the host's agent checks (signer).
 func (s *Server) vet(node string, req wire.Vet, sign func([]byte) []byte) wire.VetResult {
@@ -437,6 +439,12 @@ func (s *Server) loop(sess *session) {
 		sess.mu.Lock()
 		sess.lastSeen = s.Now()
 		sess.mu.Unlock()
+		if t != wire.THeartbeat && !s.approved(sess.node) {
+			// A host that waits for its approval (or lost it while connected) is heard and nothing else: no message of
+			// it is stored, logged, answered or signed for, whatever its type (ADR-0277). Anyone who reaches the port
+			// can be such a host.
+			continue
+		}
 		if t != wire.TPower {
 			s.awake(sess.node) // a host that sends anything else is up, whatever it said before
 		}
@@ -632,6 +640,13 @@ func (s *Server) loop(sess *session) {
 	}
 }
 
+// approved: the register has the host as approved now. Asked for every message, so that an approval, a rejection or a
+// forget holds on the connection that is open.
+func (s *Server) approved(node string) bool {
+	e, ok := s.Reg.Get(node)
+	return ok && e.State == wire.StateApproved
+}
+
 // awake clears a host's announced sleep or shutdown once it is heard from again over the same connection (a short
 // sleep the connection survived); after a reconnect its hello does it.
 func (s *Server) awake(node string) {
@@ -720,7 +735,7 @@ func (s *Server) deliver(sess *session, st wire.JobStatus) {
 		return
 	}
 	s.mu.Lock()
-	succ := s.successors[st.JobID]
+	succ := s.successors[successor{sess.node, st.JobID}]
 	s.mu.Unlock()
 	if succ != nil {
 		select {
@@ -1039,6 +1054,9 @@ func (s *Server) restarting(node, jobID string) bool {
 	return ok && run.Code == "" && run.Phase == protocol.PhaseRebooting
 }
 
+// successor names a job whose result the host's next agent brings: the host it went to and its id.
+type successor struct{ node, jobID string }
+
 // awaitSuccessor: the end of the job's connection is expected, and the run goes on. Either the agent reported that it
 // restarts itself (agent_update swaps its binary and exits; event job_awaits_restart): the agent that starts next
 // reports the result - the new one confirms, or the old one, put back, reports the failed update. Or the agent's
@@ -1047,11 +1065,11 @@ func (s *Server) restarting(node, jobID string) bool {
 func (s *Server) awaitSuccessor(ctx context.Context, j *SentJob, event string) (wire.JobStatus, AdminCode) {
 	ch := make(chan wire.JobStatus, 1)
 	s.mu.Lock()
-	s.successors[j.ID] = ch
+	s.successors[successor{j.node, j.ID}] = ch
 	s.mu.Unlock()
 	defer func() {
 		s.mu.Lock()
-		delete(s.successors, j.ID)
+		delete(s.successors, successor{j.node, j.ID})
 		s.mu.Unlock()
 	}()
 	s.Events.Log(j.node, event, map[string]any{"job_id": j.ID})

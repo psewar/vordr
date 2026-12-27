@@ -130,6 +130,61 @@ func TestUnknownVersionIsLeftOut(t *testing.T) {
 	}
 }
 
+// withMSIX is listTwo with jq's update as an MSIX package, onlyMSIX what is left of it once Node.js is up to date.
+var (
+	withMSIX = strings.Replace(listTwo, `"available":"1.7.1","source":"winget"`,
+		`"available":"1.7.1","source":"winget","msix":true`, 1)
+	onlyMSIX = strings.Replace(withMSIX,
+		`{"id":"OpenJS.NodeJS.LTS","name":"Node.js (LTS)","installed":"20.11.1","available":"22.2.0","source":"winget"},`, "", 1)
+)
+
+// asService makes w the service: LocalSystem with PowerShell 7.
+func asService(w *Winget) { w.System, w.PowerShell = true, `C:\Program Files\PowerShell\7\pwsh.exe` }
+
+// Windows registers no MSIX package for LocalSystem (ADR-0275): as the service such an update is not pending and the
+// fact names it, also when agent.yaml holds the package. In a user's session it is an update like any other.
+func TestTheServiceLeavesOutMSIXPackages(t *testing.T) {
+	w, _, _ := newWinget(true, out(withMSIX), out(onlyMSIX))
+	asService(w)
+	w.Held = map[string]string{"jqlang.jq": "r"}
+	if rep := w.Check(context.Background()); rep.Pending != 1 || rep.Packages[0].Name != "OpenJS.NodeJS.LTS" ||
+		rep.KeptBack != 0 || rep.Facts[FactMSIXNotByService] != "jqlang.jq" {
+		t.Errorf("as the service: %+v", rep)
+	}
+	if rep := w.Check(context.Background()); rep.Pending != 0 || rep.State != protocol.SourceUpToDate ||
+		rep.Facts[FactMSIXNotByService] != "jqlang.jq" {
+		t.Errorf("as the service, nothing else pending: %+v", rep)
+	}
+	w, _, _ = newWinget(true, out(withMSIX))
+	if rep := w.Check(context.Background()); rep.Pending != 2 || rep.Facts[FactMSIXNotByService] != "" {
+		t.Errorf("as a user: %+v", rep)
+	}
+}
+
+// No run of the service takes an MSIX package, whoever names it: the others go through and the run is ok, although
+// winget still lists it afterwards. A user's run takes it.
+func TestTheServiceInstallsNoMSIXPackage(t *testing.T) {
+	for _, scope := range []protocol.Scope{all, programs} {
+		w, _, l := newWinget(true, out(withMSIX), out(onlyMSIX))
+		asService(w)
+		l.lines = []string{`{"event":"result","id":"OpenJS.NodeJS.LTS","status":"Ok"}`, `{"event":"done"}`}
+		if res, _, _ := install(w, scope, ""); res.Code != protocol.CodeOK ||
+			!slices.Equal(res.Packages, []string{"OpenJS.NodeJS.LTS"}) || strings.Contains(l.script, "jqlang.jq") {
+			t.Errorf("%s: %+v", scope, res)
+		}
+	}
+	w, _, l := newWinget(true, out(onlyMSIX))
+	asService(w)
+	if res, _, journaled := install(w, jq, "jqlang.jq"); res.Code != protocol.CodeOK || journaled || l.script != "" {
+		t.Errorf("the app itself: %+v, journaled %v", res, journaled)
+	}
+	w, _, l = newWinget(true, out(onlyMSIX), out(listNone))
+	l.lines = []string{`{"event":"result","id":"jqlang.jq","status":"Ok"}`, `{"event":"done"}`}
+	if res, _, _ := install(w, all, ""); res.Code != protocol.CodeOK || !slices.Equal(res.Packages, []string{"jqlang.jq"}) {
+		t.Errorf("as a user: %+v", res)
+	}
+}
+
 // withHeldInstalled is an answer of the list script that finds the held ids installed.
 func withHeldInstalled(list string, ids ...string) string {
 	return strings.TrimSuffix(list, "}") + `,"held_installed":["` + strings.Join(ids, `","`) + `"]}`

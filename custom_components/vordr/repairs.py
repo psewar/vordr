@@ -110,7 +110,8 @@ class _HostFlow(RepairsFlow):
             return self.async_abort(reason=reason, description_placeholders=names)
         if (held := self._held(host)) is not None:
             return self.async_abort(reason=held[0], description_placeholders=held[1])
-        code = await coordinator.command(self._node, self._command(host))
+        # by=None: Home Assistant lets only administrators into a repair flow (ADR-0279).
+        code = await coordinator.command(self._node, self._command(host), by=None)
         if code != "ok":
             if code not in self.refusals:
                 return self.async_abort(reason="command_refused", description_placeholders={**names, "code": code})

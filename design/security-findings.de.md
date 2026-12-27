@@ -262,7 +262,8 @@ ist in einer neueren Version installiert, als der Scan meldete (`installed_newer
 Funds `unknown`: Kein Update behebt, was schon aktualisiert ist, ADR-0253); die neuste Version ist neben dieser älteren
 Kopie installiert, die nur ihre eigene Deinstallation entfernt (`newest_beside`,
 [ADR-0235](../docs/adr/0235-an-older-copy-beside-the-newest-version-is-no-pending-update.md)); 7.2 sagt, wann der Agent
-das kann. Ohne Antwort von winget (`winget.state`) kann ein `winget-upgrade` nicht genannt werden und wird `manual`.
+das kann; das Update ist ein MSIX-Paket, das der Dienst nicht installieren kann, ein angemeldeter Benutzer aber schon
+(`msix_user_only`, [ADR-0275](../docs/adr/0275-the-windows-service-leaves-msix-packages-to-the-user.md)). Ohne Antwort von winget (`winget.state`) kann ein `winget-upgrade` nicht genannt werden und wird `manual`.
 
 ## 6. Funde über die Leitstelle
 

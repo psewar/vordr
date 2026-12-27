@@ -38,9 +38,21 @@ host's "Connected", "Last report", "Last backup", free space and folder sizes, a
 Configuration are "Check now", the update "Agent" and "Pause Home Assistant updates". To see one of them on a
 dashboard, add it to a dashboard of your own.
 
+**Who may start what.** What changes a host - installing, rebooting, updating or removing packages, updating the
+agent - takes an administrator of Home Assistant, and so does the switch "Pause Home Assistant updates". Another
+user who presses such a button gets "Only an administrator of Home Assistant may start this.", and nothing is
+sent. "Check now" is open to everyone. Automations keep working: they run without a user. A script runs as the user
+who starts it; give such a user an automation to trigger instead
+([ADR-0279](../docs/adr/0279-what-changes-a-host-needs-an-administrator-of-home-assistant.md)).
+
 Unknown stays unknown: a failed check makes `update.*_system` and the counters "unknown", never "up to date"; a host
 on which no reboot signal answered has `reboot_required` "unknown", never "off". A container answers through its
 processes: on while one still runs a replaced library (attribute `reason` `libraries`).
+
+**Skipping an update.** "Skip" hides exactly what the install button would take at that moment. The version
+names that set behind the counts, e.g. "1 outdated, 1 ready · 3f9a2c1b"; as soon as something else is ready, or
+the counts change, the update is back. `update.clear_skipped` brings it back by hand
+([ADR-0274](../docs/adr/0274-the-version-of-an-update-entity-names-what-its-button-would-take.md)).
 
 **Is everything up to date?** The hub device counts over all hosts: `sensor.vordr_hub_hosts_with_updates` (system
 updates, outdated images or pip/npm packages), `_hosts_with_security_updates` and `_hosts_needing_reboot`, each with the
@@ -58,6 +70,10 @@ was checked and has nothing to update, e.g. as a template condition
 - `message` is the text of the repair hint in every shipped language, e.g. `{{ trigger.event.data.message.en }}`;
   empty if there is nothing to say (problem ended, run `ok`).
 - One repair hint per host problem; it disappears with the problem.
+- A host whose view is larger than the hub passes on has the problem `view_too_large`: Home Assistant then shows who
+  the host is, and its counts as unknown, until the host's reports fit again. The hub's event `host_view_cut` and
+  `vordr-hub show <node> --json` say what made it large. The other hosts keep their views
+  ([ADR-0278](../docs/adr/0278-one-hosts-reports-cost-no-other-host-its-view.md)).
 - Where a repair hint can act, the button of its dialog names what it does ("Reboot", "Install again", "Approve"),
   not "Submit" ([ADR-0221](../docs/adr/0221-the-button-of-a-repair-names-what-it-does.md)).
 - If a host needs a reboot, that shows up among the repair hints from the first report until it no longer needs one.

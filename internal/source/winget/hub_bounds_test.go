@@ -5,6 +5,7 @@ package winget_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -27,6 +28,36 @@ func (a *answers) Run(context.Context, []string, string, ...string) runner.Resul
 	r := a.outputs[0]
 	a.outputs = a.outputs[1:]
 	return r
+}
+
+// session answers every question in a user's session with the same text.
+type session string
+
+func (s session) Lines(context.Context, func(string), string, ...string) runner.Result {
+	return out(string(s))
+}
+
+// The signed-in users write their answers themselves (ADR-0276); whatever they say, the hub takes the report.
+func TestTheHubTakesWhatASessionSays(t *testing.T) {
+	var packages []string
+	for i := range 500 {
+		packages = append(packages, fmt.Sprintf(`{"id":"P%d%s","installed":"%s","available":"%s","source":"%s","msix":true}`,
+			i, strings.Repeat("x", 100), strings.Repeat("1", 64), strings.Repeat("2", 64+i%2), strings.Repeat("s", i)))
+	}
+	w := &winget.Winget{Run: &answers{outputs: []runner.Result{out(`{"status":"ok","packages":[]}`)}},
+		PowerShell: `C:\Program Files\PowerShell\7\pwsh.exe`, Elevated: true, System: true,
+		Now: func() time.Time { return time.Date(2026, 10, 30, 2, 0, 0, 0, time.UTC) }}
+	w.Sessions = func() []winget.Session {
+		s := winget.Session{Lines: session(`{"status":"ok","packages":[` + strings.Join(packages, ",") + `]}`), Close: func() {}}
+		return []winget.Session{s, s}
+	}
+	got := w.Check(context.Background())
+	if got.Pending == 0 {
+		t.Fatalf("nothing pending: %+v", got)
+	}
+	if miss := hub.ReportNotTaken(wire.Report{T: wire.TReport, CheckedAt: w.Now(), Sources: []source.Report{got}}); miss != nil {
+		t.Errorf("the hub does not take %v", miss)
+	}
 }
 
 func out(s string) runner.Result { return runner.Result{Stdout: []byte(s)} }

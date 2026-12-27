@@ -1,7 +1,6 @@
 package inventory
 
 import (
-	"debug/buildinfo"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -32,7 +31,7 @@ func readGo(loc *Location) {
 		if seen++; seen > maxGoFiles {
 			break
 		}
-		info, err := buildinfo.ReadFile(filepath.Join(loc.Path, e.Name()))
+		info, err := buildInfo(filepath.Join(loc.Path, e.Name()))
 		if err != nil {
 			continue // not a Go program: most files of a bin folder
 		}
@@ -92,7 +91,7 @@ func isGoFolder(dir string) bool {
 			break
 		}
 		if e.Type().IsRegular() {
-			if _, err := buildinfo.ReadFile(filepath.Join(dir, e.Name())); err == nil {
+			if _, err := buildInfo(filepath.Join(dir, e.Name())); err == nil {
 				return true
 			}
 		}

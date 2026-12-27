@@ -229,6 +229,10 @@ type Packages struct {
 	AllowScripts []string `yaml:"allow_scripts"`
 	// AllowSdist: Python locations where an update may build from source distributions (default: wheels only).
 	AllowSdist []string `yaml:"allow_sdist"`
+	// UpdateWritableByOthers: locations of Update that are updated although an account other than the one the update
+	// runs as can change what it starts (ADR-0282), each with the reason. One location per entry, by its id: no
+	// pattern, so that no entry covers a location nobody looked at.
+	UpdateWritableByOthers []WriterException `yaml:"update_writable_by_others"`
 	// Containers: also report the images of the running containers, read from the container engine's socket, and -
 	// with outdated - ask their registries, anonymously, whether a tag was rebuilt or a newer tag of the same form
 	// exists (ADR-0113). Default off: it is new network traffic from the host. Only reported, never updated.
@@ -237,6 +241,26 @@ type Packages struct {
 	// through the container list and the image inspect only, http://<name>:<port> on a network of the agent's
 	// container (ADR-0272). Only for an instance that reads its appliance's files, which never holds the socket.
 	ContainerEngine string `yaml:"container_engine"`
+}
+
+// WriterException names one location that is updated although other accounts can change it, and why (ADR-0282).
+type WriterException struct {
+	Location string `yaml:"location"`
+	Reason   string `yaml:"reason"`
+}
+
+// MaxWriterReason bounds the reason of a WriterException: a sentence for the log, not a document.
+const MaxWriterReason = 200
+
+// WritableByOthers returns the reason agent.yaml gives for updating the location id although other accounts can
+// change what the update starts; "" when it names none.
+func (p Packages) WritableByOthers(id string) string {
+	for _, e := range p.UpdateWritableByOthers {
+		if e.Location == id {
+			return e.Reason
+		}
+	}
+	return ""
 }
 
 // Matches reports whether a location id is named by one of the patterns (an id, or one with "*").
@@ -334,6 +358,9 @@ type Install struct {
 	Mode string `yaml:"mode"`
 	// Hold: packages no install takes, whoever asks (ADR-0229); they stay pending, kept back.
 	Hold []Hold `yaml:"hold"`
+	// MSIXInUserSession: the Windows service updates MSIX packages in the session of the signed-in user, with that
+	// user's rights (ADR-0276). Off, it leaves them out (ADR-0275).
+	MSIXInUserSession bool `yaml:"msix_in_user_session"`
 }
 
 // Hold is one package agent.yaml holds. Only winget needs it here: a package of apt is held on the host itself
@@ -878,6 +905,9 @@ func (c *Config) Validate() []Issue {
 	if c.SecurityInventory.AllDrives && goos != "windows" {
 		add("security_inventory.all_drives", "only on Windows, where the security inventory is read")
 	}
+	if c.Install.MSIXInUserSession && goos != "windows" {
+		add("install.msix_in_user_session", "only on Windows, which has MSIX packages")
+	}
 	if c.Remove.UnusedDotnet && goos != "windows" {
 		add("remove.unused_dotnet", "only on Windows, where Microsoft's packages bring .NET")
 	}
@@ -929,6 +959,24 @@ func (c *Config) Validate() []Issue {
 			if _, err := path.Match(p, "x"); err != nil || !locationPattern.MatchString(p) {
 				add(field, "%q is not a location id or pattern (lowercase letters, digits, '_', '-', '*')", p)
 			}
+		}
+	}
+	excepted := map[string]bool{}
+	for i, e := range c.Packages.UpdateWritableByOthers {
+		f := fmt.Sprintf("packages.update_writable_by_others[%d]", i)
+		switch {
+		case !protocol.ValidAppID(e.Location):
+			add(f+".location", "%q is not the id of one location (lowercase letters, digits, '_' and '-'; no pattern)",
+				e.Location)
+		case excepted[e.Location]:
+			add(f+".location", "%q appears twice", e.Location)
+		case !Matches(c.Packages.Update, e.Location):
+			add(f+".location", "%q is not in packages.update: nothing updates it", e.Location)
+		}
+		excepted[e.Location] = true
+		if strings.TrimSpace(e.Reason) == "" || len(e.Reason) > MaxWriterReason || !protocol.PlainText(e.Reason) {
+			add(f+".reason", "say in plain text of at most %d bytes why the location is updated although others can "+
+				"change it", MaxWriterReason)
 		}
 	}
 	if len(c.Packages.Locations) > MaxPackageLocations {

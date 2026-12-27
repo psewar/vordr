@@ -121,7 +121,12 @@ func TestAVetRequestOutOfBoundsStopsTheUpdate(t *testing.T) {
 // form feed after it, which the reading of versions trims; the agent stops with its own failed_package_manager before
 // it asks, and the hub logs no vet request at all.
 func TestAnAgentDoesNotAskWithAPlanTheHubWouldRefuse(t *testing.T) {
-	inventory.NpmCommand = func() (string, []string, bool) { return "npm", nil, true }
+	// A file where the program would be: an update judges what it starts (ADR-0282).
+	npmFile := filepath.Join(t.TempDir(), "npm")
+	if err := os.WriteFile(npmFile, nil, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	inventory.NpmCommand = func() (string, []string, bool) { return npmFile, nil, true }
 	t.Cleanup(func() { inventory.NpmCommand = inventory.DefaultNpmCommand }) // after the agent has stopped
 	h, _ := vetHub(t, versions.Npm)
 	reg := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

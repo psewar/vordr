@@ -70,6 +70,14 @@ async def async_setup_entry(
     )
 
 
+def _named(text: str, view: dict[str, Any]) -> str:
+    """The worded counts with the hub's name for what the install button would take (ADR-0274). Home Assistant
+    remembers a skip as this text: counts alone would keep hiding another set of the same size. A hub before
+    installable_id does not send it; then the counts stand alone."""
+    installable_id = view.get("installable_id")
+    return f"{text} · {installable_id}" if isinstance(installable_id, str) and installable_id else text
+
+
 class HostSystem(VordrHostEntity, UpdateEntity):
     """A package set has no single version: installed_version names the system, latest_version the pending set
     (design 8.3), worded here in HA's system language. An unknown latest version (failed check) is shown as unknown,
@@ -99,7 +107,8 @@ class HostSystem(VordrHostEntity, UpdateEntity):
         # installable: the hub's count of what the install button takes; a hub before ADR-0106 does not send it
         if pending == 0 or self.host.get("installable") == 0:
             return self.installed_version
-        return self.coordinator.texts.latest_version(pending, security if isinstance(security, int) else 0)
+        text = self.coordinator.texts.latest_version(pending, security if isinstance(security, int) else 0)
+        return _named(text, self.host)
 
     @property
     def release_summary(self) -> str | None:
@@ -132,13 +141,13 @@ class HostSystem(VordrHostEntity, UpdateEntity):
         return latest_version != installed_version
 
     async def async_install(self, version: str | None, backup: bool, **kwargs: Any) -> None:
-        code = await self.coordinator.command(self.node, "install")
+        code = await self.coordinator.command(self.node, "install", by=self._context)
         if code != "ok":
             raise self.coordinator.refused(self.node, code)
 
     async def async_install_outside_window(self, reason: str) -> None:
         """Service vordr.install_outside_window: what the install button does, also outside the window."""
-        await self.coordinator.command_outside_window(self.node, "install", reason)
+        await self.coordinator.command_outside_window(self.node, "install", reason, by=self._context)
 
 
 def _ready(update: dict[str, Any]) -> bool:
@@ -192,7 +201,7 @@ class HostPackages(VordrHostEntity, UpdateEntity):
         ready = sum(1 for u in self._updates() if _ready(u))
         if not outdated or not ready:  # nothing an install would take now: all too new or flagged
             return self.installed_version
-        return self.coordinator.texts.packages_latest(outdated, ready)
+        return _named(self.coordinator.texts.packages_latest(outdated, ready), self._loc())
 
     @property
     def release_summary(self) -> str | None:
@@ -236,7 +245,7 @@ class HostPackages(VordrHostEntity, UpdateEntity):
         return latest_version != installed_version  # free text on both sides
 
     async def async_install(self, version: str | None, backup: bool, **kwargs: Any) -> None:
-        code = await self.coordinator.command(self.node, f"install_pkg:{self._location}")
+        code = await self.coordinator.command(self.node, f"install_pkg:{self._location}", by=self._context)
         if code != "ok":
             raise self.coordinator.refused(self.node, code)
 
@@ -244,15 +253,17 @@ class HostPackages(VordrHostEntity, UpdateEntity):
         """Service vordr.update_package: one package of this location; the hub and the agent check the name."""
         command = f"install_pkg:{self._location}/{package}"
         if reason:
-            await self.coordinator.command_outside_window(self.node, command, reason)
+            await self.coordinator.command_outside_window(self.node, command, reason, by=self._context)
             return
-        code = await self.coordinator.command(self.node, command)
+        code = await self.coordinator.command(self.node, command, by=self._context)
         if code != "ok":
             raise self.coordinator.refused(self.node, code)
 
     async def async_install_outside_window(self, reason: str) -> None:
         """Service vordr.install_outside_window: every package of this location, also outside the window."""
-        await self.coordinator.command_outside_window(self.node, f"install_pkg:{self._location}", reason)
+        await self.coordinator.command_outside_window(
+            self.node, f"install_pkg:{self._location}", reason, by=self._context
+        )
 
     async def async_refresh_dependencies(self, reason: str = "") -> None:
         """Service vordr.refresh_dependencies (ADR-0104): the dependencies of this location that have findings; the hub
@@ -266,9 +277,9 @@ class HostPackages(VordrHostEntity, UpdateEntity):
             )
         command = f"refresh_deps:{self._location}"
         if reason:
-            await self.coordinator.command_outside_window(self.node, command, reason)
+            await self.coordinator.command_outside_window(self.node, command, reason, by=self._context)
             return
-        code = await self.coordinator.command(self.node, command)
+        code = await self.coordinator.command(self.node, command, by=self._context)
         if code != "ok":
             raise self.coordinator.refused(self.node, code)
 
@@ -313,7 +324,7 @@ class HostContainers(VordrHostEntity, UpdateEntity):
         fixable_newer = view.get("fixable_newer")  # a hub before ADR-0130 does not tell: then not named here
         if isinstance(fixable_newer, int) and fixable_newer:
             parts.append(self.coordinator.texts.images_fixable(fixable_newer))
-        return ", ".join(parts)
+        return _named(", ".join(parts), view)
 
     @property
     def release_summary(self) -> str | None:
@@ -360,13 +371,13 @@ class HostContainers(VordrHostEntity, UpdateEntity):
         return progress if self.in_progress and isinstance(progress, int) else None
 
     async def async_install(self, version: str | None, backup: bool, **kwargs: Any) -> None:
-        code = await self.coordinator.command(self.node, "install_images")
+        code = await self.coordinator.command(self.node, "install_images", by=self._context)
         if code != "ok":
             raise self.coordinator.refused(self.node, code)
 
     async def async_install_outside_window(self, reason: str) -> None:
         """Service vordr.install_outside_window: every allowed service with a rebuild, also outside the window."""
-        await self.coordinator.command_outside_window(self.node, "install_images", reason)
+        await self.coordinator.command_outside_window(self.node, "install_images", reason, by=self._context)
 
     async def async_update_image(self, service: str, reason: str = "") -> None:
         """Service vordr.update_image: one Compose service, "<project>/<service>"; the hub and the agent check it."""
@@ -378,9 +389,9 @@ class HostContainers(VordrHostEntity, UpdateEntity):
             )
         command = f"install_image:{service}"
         if reason:
-            await self.coordinator.command_outside_window(self.node, command, reason)
+            await self.coordinator.command_outside_window(self.node, command, reason, by=self._context)
             return
-        code = await self.coordinator.command(self.node, command)
+        code = await self.coordinator.command(self.node, command, by=self._context)
         if code != "ok":
             raise self.coordinator.refused(self.node, code)
 
@@ -450,7 +461,7 @@ class HostAgent(VordrHostEntity, UpdateEntity):
         return latest_version != installed_version
 
     async def async_install(self, version: str | None, backup: bool, **kwargs: Any) -> None:
-        code = await self.coordinator.command(self.node, "agent_update")
+        code = await self.coordinator.command(self.node, "agent_update", by=self._context)
         if code != "ok":
             raise self.coordinator.refused(self.node, code)
 

@@ -38,10 +38,23 @@ Dashboards ([ADR-0202](../docs/adr/0202-entities-carry-a-category-by-their-role.
 „Schwachstellendaten“ der Leitstelle. Konfiguration sind „Jetzt prüfen“, das Update „Agent“ und „Home-Assistant-Updates pausieren“. Wer eine
 davon auf einem Dashboard sehen will, nimmt sie in ein eigenes Dashboard auf.
 
+**Wer was anstossen darf.** Was einen Host ändert - Installieren, Neustarten, Pakete aktualisieren oder entfernen,
+den Agenten aktualisieren -, braucht einen Administrator von Home Assistant, ebenso der Schalter
+„Home-Assistant-Updates pausieren“. Ein anderer Benutzer, der einen solchen Knopf drückt, bekommt „Das darf nur ein
+Administrator von Home Assistant starten.“, und nichts geht hinaus. „Jetzt prüfen“ steht allen offen. Automationen
+laufen weiter: Sie laufen ohne Benutzer. Ein Skript läuft als der Benutzer, der es startet; ein solcher Benutzer
+bekommt stattdessen eine Automation, die er auslöst
+([ADR-0279](../docs/adr/0279-what-changes-a-host-needs-an-administrator-of-home-assistant.md)).
+
 Unbekanntes bleibt unbekannt: eine gescheiterte Prüfung macht `update.*_system` und die Zähler „unbekannt“, nie
 „aktuell“; ein Host, auf dem kein Neustart-Signal antwortete, hat `reboot_required` „unbekannt“, nie „aus“. Ein
 Container antwortet über seine Prozesse: „an“, solange einer noch eine ersetzte Bibliothek ausführt (Attribut `reason`
 `libraries`).
+
+**Ein Update überspringen.** „Überspringen“ blendet genau das aus, was der Installieren-Knopf in diesem Moment
+nähme. Die Version benennt diese Menge hinter den Anzahlen, z. B. „1 veraltet, 1 bereit · 3f9a2c1b“; sobald etwas
+anderes bereit ist oder die Anzahlen sich ändern, ist das Update wieder da. `update.clear_skipped` holt es von
+Hand zurück ([ADR-0274](../docs/adr/0274-the-version-of-an-update-entity-names-what-its-button-would-take.md)).
 
 **Ist alles aktuell?** Das Leitstellen-Gerät zählt über alle Hosts: `sensor.vordr_hub_hosts_with_updates` (Updates des
 Systems, veraltete Images oder pip/npm-Pakete), `_hosts_with_security_updates` und `_hosts_needing_reboot`, je mit dem
@@ -59,6 +72,11 @@ Host wurde geprüft und hat nichts zu aktualisieren, z. B. als Template-Bedingun
 - `message` ist der Text des Reparaturhinweises in jeder mitgelieferten Sprache, z. B.
   `{{ trigger.event.data.message.de }}`; leer, wenn es nichts zu sagen gibt (Problem beendet, Lauf `ok`).
 - Je Host-Problem ein Reparaturhinweis; er verschwindet mit dem Problem.
+- Ein Host, dessen Sicht grösser ist, als die Leitstelle weitergibt, hat das Problem `view_too_large`: Home Assistant
+  zeigt dann, wer der Host ist, und seine Zähler als unbekannt, bis die Meldungen des Hosts wieder passen. Das
+  Ereignis `host_view_cut` der Leitstelle und `vordr-hub show <node> --json` sagen, was sie gross gemacht hat. Die
+  anderen Hosts behalten ihre Sicht
+  ([ADR-0278](../docs/adr/0278-one-hosts-reports-cost-no-other-host-its-view.md)).
 - Wo ein Reparaturhinweis handeln kann, nennt der Knopf seines Dialogs, was er tut („Neu starten“, „Erneut
   installieren“, „Freigeben“), nicht „Absenden“
   ([ADR-0221](../docs/adr/0221-the-button-of-a-repair-names-what-it-does.md)).

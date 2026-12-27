@@ -76,7 +76,7 @@ func readRust(loc *Location) {
 
 // auditData returns the raw section of an ELF or PE file; ok is false for any other file or one without it.
 func auditData(path string) ([]byte, bool) {
-	f, err := os.Open(path)
+	f, err := openRegular(path)
 	if err != nil {
 		return nil, false
 	}

@@ -154,46 +154,41 @@ func serviceLog(stateDir string) io.Writer {
 }
 
 // installService sets the agent up as a service in one step. Everything that can refuse is checked before anything
-// changes (exit 2): elevated, agent.yaml valid with a hub, the hub reachable and signing with hub.public_key or not
+// changes (exit 2): elevated, agent.yaml valid with a hub, the three folders of the service - %ProgramData%\vordr,
+// state_dir and %ProgramFiles%\Vordr - missing, or SYSTEM's and the administrators' alone with all in them and the
+// folders above them (ADR-0283; folderCheck.refusal), the hub reachable and signing with hub.public_key or not
 // signing at all (an older hub that state_dir has not seen sign, ADR-0170; hubCheckRefusal), an installed agent.yaml the
 // same or
 // replaced with a reason (--replace-config), the service manager and an existing service readable.
 // Then, while an existing agent keeps running, PowerShell 7 and the WinGet PowerShell module are installed for all
-// users if missing, %ProgramData%\vordr and state_dir become readable for SYSTEM and administrators only (identity key,
-// policy), the identity is loaded from state_dir or created there, and a replaced agent.yaml is kept as
-// agent.yaml.bak-<time>. Only then the service stops, the binary goes to
-// %ProgramFiles%\Vordr (a service binary in a folder users can write would hand them LocalSystem), agent.yaml to
-// %ProgramData%\vordr, and the service is created or pointed at the new binary and started.
+// users if missing, %ProgramData%\vordr and state_dir are created for SYSTEM and administrators only, or get those
+// rights again with all in them (identity key, policy), %ProgramFiles%\Vordr is created if missing (a service binary
+// in a folder users can write would hand them LocalSystem), the identity is loaded from state_dir or created there,
+// and a replaced agent.yaml is kept as agent.yaml.bak-<time>. Only then the service stops, the binary goes to
+// %ProgramFiles%\Vordr, agent.yaml to %ProgramData%\vordr, and the service is created or pointed at the new binary
+// and started.
 // A step that fails undoes what changed after the stop, last first: the service is as before, with its previous binary,
 // agent.yaml and configuration (exit 3). Exit 1 only if something could not be put back; the last line then states
 // the service as the service manager reports it. Done, it prints the command to approve this agent at the hub with its
 // fingerprint.
 func installService(path, reason string) int {
-	if !windows.GetCurrentProcessToken().IsElevated() {
-		fmt.Fprintln(os.Stderr, "install-service: run it as administrator (it creates a LocalSystem service)")
-		return 2
-	}
 	abs, err := filepath.Abs(path)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		return 2
 	}
-	cfg, issues, found, err := policy.Load(abs)
-	switch {
-	case err != nil || !found || len(issues) > 0:
-		fmt.Fprintf(os.Stderr, "install-service: %s is not usable - run check-config\n", abs)
-		return 2
-	case cfg.Hub.URL == "" || cfg.HubKey() == nil:
-		fmt.Fprintf(os.Stderr, "install-service: %s needs hub.url and hub.public_key\n", abs)
-		return 2
-	}
-	if refusal := hubCheckRefusal(hubCheck(abs), abs); refusal != "" {
-		fmt.Fprintln(os.Stderr, refusal)
-		return 2
-	}
 	// The service reads agent.yaml from its own folder: a file in a folder users can write could be swapped for one
 	// with another hub.
 	target := policy.DefaultConfigPath
+	dir := filepath.Join(os.Getenv("ProgramFiles"), "Vordr")
+	exe := filepath.Join(dir, "vordr-agent.exe")
+	check := systemFolders()
+	cfg, folders, refused := serviceChecks{elevated: windows.GetCurrentProcessToken().IsElevated(), folders: check,
+		configDir: filepath.Dir(target), programDir: dir, hubCheck: hubCheck}.run(abs)
+	if refused != nil {
+		fmt.Fprintln(os.Stderr, strings.Join(refused, "\n"))
+		return 2
+	}
 	plan, err := planConfig(target, abs, reason, time.Now())
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "install-service: %v\n", err)
@@ -204,8 +199,6 @@ func installService(path, reason string) int {
 		fmt.Fprintln(os.Stderr, err)
 		return 2
 	}
-	dir := filepath.Join(os.Getenv("ProgramFiles"), "Vordr")
-	exe := filepath.Join(dir, "vordr-agent.exe")
 	m, err := mgr.Connect()
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "install-service: service manager: %v - nothing changed\n", err)
@@ -248,10 +241,16 @@ func installService(path, reason string) int {
 	steps := []step{
 		{what: "PowerShell 7 for all users", do: installPowerShell7},
 		{what: "PowerShell module Microsoft.WinGet.Client for all users", do: installWinGetClient},
-		{what: filepath.Dir(target) + " for SYSTEM and administrators only", do: func() error { return restrict(filepath.Dir(target)) }},
-		{what: "state_dir " + cfg.StateDir + " for SYSTEM and administrators only", do: func() error { return restrict(cfg.StateDir) }},
-		identityStep(cfg.StateDir, &id), // after the folder's ACL: the key is only as safe as the folder
 	}
+	// Each folder is looked at again right before it is created or gets its rights: PowerShell 7 can take minutes.
+	for _, f := range folders {
+		what := f.what + " " + f.path + " for SYSTEM and administrators only"
+		if !f.closed {
+			what = f.what + " " + f.path + ", which only SYSTEM and administrators change"
+		}
+		steps = append(steps, step{what: what, do: func() error { return check.take(f) }})
+	}
+	steps = append(steps, identityStep(cfg.StateDir, &id)) // after the folder's rights: the key is only as safe as it
 	if plan.action == configReplace {
 		steps = append(steps, step{what: "old agent.yaml kept as " + plan.backup,
 			do: func() error { return copyFile(target, plan.backup, filepath.Dir(target)) }})
@@ -705,24 +704,6 @@ func copyFile(src, dst, dir string) error {
 		return err
 	}
 	return os.Rename(tmp, dst)
-}
-
-// restrict: SYSTEM (S-1-5-18) and Administrators (S-1-5-32-544) only, inheritance cut; by SID, which every Windows
-// language spells the same.
-func restrict(dir string) error {
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return err
-	}
-	return icacls(dir, "(OI)(CI)F")
-}
-
-func icacls(path, rights string) error {
-	out, err := exec.Command("icacls", path, "/inheritance:r", "/grant:r", "*S-1-5-18:"+rights,
-		"*S-1-5-32-544:"+rights).CombinedOutput()
-	if err != nil {
-		return fmt.Errorf("icacls: %v: %s", err, strings.TrimSpace(string(out)))
-	}
-	return nil
 }
 
 // installPowerShell7: as LocalSystem, Microsoft.WinGet.Client works only in PowerShell 7, and the Store edition lives in

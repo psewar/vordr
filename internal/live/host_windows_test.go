@@ -112,7 +112,7 @@ func TestIISStatesOfAppcmd(t *testing.T) {
 }
 
 func TestConsoleText(t *testing.T) {
-	if got := consoleText([]byte("Zürich")); string(got) != "Zürich" {
+	if got := consoleText([]byte("Tür")); string(got) != "Tür" {
 		t.Errorf("%q", got)
 	}
 	// Which letter it is depends on the machine's code page.

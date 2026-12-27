@@ -68,6 +68,20 @@ path to HA. MQTT is gone entirely (section 8).
 - It may not: reject or forget hosts, approve one without the hub's permission or undo a rejection, change policies,
   sign by itself, see other clients, get the operator key from the hub (it has it from the person who sets it up, 5b).
 - Several HA clients are possible (e.g. a test HA), each approved individually and revocable.
+- **Inside Home Assistant** the integration lets only an administrator start what changes a host
+  ([ADR-0279](../docs/adr/0279-what-changes-a-host-needs-an-administrator-of-home-assistant.md)):
+  - A command a signed-in user starts - a button, the install of an update entity, one of the integration's own
+    actions - is sent only if that user is an administrator of Home Assistant. Otherwise the action fails with
+    `needs_admin`, and nothing reaches the hub. The switch that pauses the install of Home Assistant's own updates
+    (6c) follows the same rule, in both directions.
+  - `check` is open to every user: it changes nothing on the host.
+  - A call without a user is taken. An automation runs without one, whoever triggered it; a script runs as the
+    user who starts it. A repair's fix is not asked again: Home Assistant lets only administrators into a repair
+    flow.
+  - The check sits where every command passes (`VordrCoordinator.command`, `command_outside_window`). Both take the
+    call's context as an argument they cannot be called without (`custom_components/vordr/access.py`).
+  - The hub's roles (architecture.md 12) stay: they bound what this Home Assistant as a whole can make the hub
+    sign.
 
 Change to the threat model (architecture.md, 5): A compromised HA can, as before, only trigger allowed jobs. The path
 through any MQTT account is gone; the hub no longer needs an account at the broker.
@@ -115,6 +129,14 @@ last reading: `checked_at`, `volumes` and `folders`, each with its id, code and 
 A client ignores fields it does not know. `null` may appear here – it is our protocol, and the integration turns it into
 `None`.
 
+A view can arrive cut ([ADR-0278](../docs/adr/0278-one-hosts-reports-cost-no-other-host-its-view.md),
+architecture.md 12): where a host's view is larger than the hub passes on, or all views together are larger than one
+message, the hub sends who the host is and the problem `view_too_large` first among its reasons, with `last_report`
+`null`. The integration needs nothing for that. Without a report the entities that depend on one stay and show
+unknown; those for container images, free space and watched folders go while the view is cut and come back under the
+same ids. The problem has its own texts (6b), and the run keeps its job id, so `vordr_run_finished` does not fire
+again.
+
 If the integration cannot handle the hub's `protocol` version, it does not connect and reports this as a repair issue
 ("hub too old/too new") instead of working halfway.
 
@@ -141,7 +163,8 @@ If the integration cannot handle the hub's `protocol` version, it does not conne
   by the status at login.
 - **Approval during the connection:** `status` `approved`, then `snapshot`. Rejecting sends `status` `rejected` and
   disconnects; forgetting disconnects.
-- **`command`:** `request_id` `^[A-Za-z0-9_-]{1,64}$`, `node` like a host name, `command` at most 80 characters.
+- **`command`:** `request_id` `^[A-Za-z0-9_-]{1,64}$`, `node` like a host name, `command` at most 512 bytes (the
+  longest command a scope takes has 361).
   Otherwise the hub disconnects (protocol violation, in the event log) instead of guessing. Answer codes:
   `ok` (with `job_id`), `client_not_approved`, `unknown_node`, `not_approved`, `bad_request`,
   `verb_unsupported_by_agent`, `not_allowed_by_host_policy`, `not_connected`, `send_failed`. With `reason`
@@ -530,6 +553,7 @@ ready once its options switch that on ([ADR-0162](../docs/adr/0162-home-assistan
   switch `switch.vordr_ha_updates_paused` "Pause Home Assistant updates" is off (kept across restarts), and no other
   enabled Vördr entry has installing on; the options refuse a second one (`auto_install_other_entry`) ([ADR-0162](../docs/adr/0162-home-assistants-own-updates-install-only-when-switched-on-and-a-pause-holds-them.md)).
   The attribute `installer` of the last-run sensor says which: `off`, `paused`, `other_entry`, `idle`, `running`.
+  Only an administrator of Home Assistant turns the switch, on or off; an automation may (4).
 - **One at a time, the system last** ([ADR-0164](../docs/adr/0164-home-assistant-updates-install-one-at-a-time-with-core-os-and-supervisor-last.md)): a run starts only when none runs, no update entity at all reports
   `in_progress` and Home Assistant's backup manager is `idle`. Order: every other kind by entity id, then
   `supervisor`, `core`, `os`; a system update only when nothing else is `ready`, and after one nothing more starts in
@@ -640,7 +664,8 @@ and `Explainer`, which asks; the coordinator hands it every run that ended.
 - **Which runs:** the result codes in `EXPLAINED`, failures whose log carries the cause. Never `ok`, a refusal
   (`rejected_*`), a decision of Vördr's rules (`precheck_version_flagged`, `precheck_version_too_new`,
   `precheck_vetting_unavailable`, `precheck_not_from_registry`) or a security signal (`precheck_hash_mismatch`,
-  `failed_target_tls`, `failed_target_hostkey`). A test keeps every code in one of the two sets.
+  `precheck_writable_by_others`, `failed_target_tls`, `failed_target_hostkey`). A test keeps every code in one of the
+  two sets.
 - **Steps:**
 
 | Step | What happens | Code if not |

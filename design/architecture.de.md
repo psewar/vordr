@@ -162,10 +162,13 @@ Verbindung ins Log ([ADR-0226](../docs/adr/0226-the-tls-key-exchange-is-post-qua
 
 | Angreifer hat … | kann | kann nicht |
 |---|---|---|
-| einen Host übernommen | dessen Zustand fälschen | andere Hosts beeinflussen, Aufträge erzeugen |
+| den Tunnel-Endpunkt erreicht, ohne Freigabe | mit dem, was ein Hello fassen darf, einen der `max_pending` Plätze wartender Hosts belegen | danach ins Register oder ins Ereignisprotokoll schreiben, etwas mit dem Schlüssel der Leitstelle signieren lassen ([ADR-0277](../docs/adr/0277-a-host-speaks-only-for-itself-and-a-waiting-host-for-nothing.md)) |
+| einen Host übernommen | dessen Zustand fälschen; mit Meldungen an ihren Grenzen diesen Host seine Sicht in Home Assistant kosten (12) | andere Hosts beeinflussen, Aufträge erzeugen, den Auftrag eines anderen Hosts abschliessen, einen anderen Host seine Sicht kosten |
+| ein Konto ohne Root-Rechte auf einem Host | Dateien in seinen eigenen Ordnern ablegen, die das Paketinventar liest | die Prüfungen des Agenten mit einer Pipe, einem Gerät oder einer übergrossen Datei aufhalten oder beenden, wo das Inventar Metadaten erwartet ([ADR-0280](../docs/adr/0280-the-agent-reads-only-regular-files-and-waits-for-none.md)); ein Paket-Update per Knopf starten lassen, was es in einen Ort, ein Programm oder einen Ordner darüber gelegt hat, den es beschreiben darf, ausser `agent.yaml` nennt diesen Ort mit einem Grund (11.4, [ADR-0282](../docs/adr/0282-a-package-update-starts-nothing-that-another-account-can-change.md)) |
 | den Stellvertreter-Container übernommen | die Geräte bedienen, deren Zugangsdaten er hält, und ihre Konfigurationssicherungen lesen ([proxy-agent.de.md](proxy-agent.de.md) 7); das Update des Herstellers auf der Firewall einreihen (ADR-0205) | einen Befehl auf die Firewall bringen (ein Auftrag trägt seine Art, den Namen eines Zusatzpakets und eine Kennung; der Wurzel-Job prüft ihn erneut), Pakete oder Quellen wählen |
 | den Hub übernommen | den Bestand lesen, auch welcher Windows-Host welchen Fund hat (ADR-0216); erlaubte Aufträge auslösen, mit einem Grund auch ausserhalb des Fensters (ADR-0087); die HA-Anzeige fälschen | Befehle oder Code auf Hosts bringen, Pakete wählen, Umfang erweitern, Neustartverbot oder Mindestabstand umgehen, Agent-Binaries tauschen |
 | ein freigegebenes Home Assistant | Prüfen und Installieren anstossen, mit Grund auch ausserhalb des Fensters, mit Rolle `admin` auch Neustarts (12) – über den Hub, also innerhalb der Richtlinien; mit Rolle `admin` die signierte Agent-Release für einen neuen Host holen, höchstens 4 Einmal-Downloads je 15 Minuten (10.4); wo `hub.yaml` `ha_approves_hosts` setzt, mit Rolle `admin` einen wartenden Host mit dem Fingerprint freigeben, den der Hub führt (10.1) | mehr als der Hub; eine Ablehnung aufheben, einen Host ablehnen oder vergessen, den Namen eines bekannten Hosts mit einem anderen Schlüssel übernehmen; einen Host neu starten, der es nicht braucht, erneut nach einem Neustart, der nicht gewirkt hat (ADR-0153), ausserhalb eines Fensters, das der Host geschlossen hält (ADR-0154), oder solange seine Leerlauf-Prüfung „beschäftigt“ sagt (ADR-0155) |
+| einen Benutzer eines freigegebenen Home Assistant, der dort kein Administrator ist | die Entitäten sehen und `check` anstossen | anstossen, was einen Host ändert, oder das Installieren der Updates von Home Assistant selbst pausieren ([ADR-0279](../docs/adr/0279-what-changes-a-host-needs-an-administrator-of-home-assistant.md)) |
 | einen freigegebenen Client mit Rolle `operate` | der Leitstelle die Fundliste eines Hosts geben, was nur die Ansichten ändert ([security-findings.de.md](security-findings.de.md) 9) | einen Agenten etwas aus der Liste lesen, öffnen oder ausführen lassen |
 | das Netz (mitlesen, umlenken) | Verbindungen stören | Aufträge fälschen (Hub-Signatur), Binaries unterschieben (Betreiber-Signatur und SHA-256) |
 | den Betreiber-Schlüssel | Code auf alle Agenten bringen | – darum nie auf dem Hub; Rotation über einen neuen öffentlichen Schlüssel in der Agent-Konfiguration |
@@ -309,7 +312,8 @@ Betriebsregel „Leitstelle vor Agent“ bleibt trotzdem.
   Code und dem `fingerprint` des Schlüssels; `report_refused` und `job_status_refused` das Feld, das die Nachricht
   ablehnen liess. Höchstens eines je Ereignis und Host in einer Stunde, so verdeckt ein Weglassen keine Ablehnung; das
   nächste zählt die Nachrichten, die nicht ins Protokoll kamen (`unlogged`). Ein Host, den der Betreiber vergisst,
-  beginnt von vorn. Die Nachrichten eines wartenden Hosts protokollieren nichts.
+  beginnt von vorn. Ein Host, der nicht freigegeben ist, protokolliert nichts: Keine seiner Nachrichten wird gelesen
+  (unten).
 - Die Verschachtelung begrenzen die Typen des Protokolls: die Leitstelle behält nur, was sie fassen. Tests finden jedes
   Feld der Nachrichten selbst und schlagen bei einem neuen ohne Grenze fehl; was die Quellen in ihren eigenen Tests
   melden, und Inventar und Auftragsstatus des echten Agenten über einen echten Tunnel kommen ohne Weggefallenes an.
@@ -321,11 +325,23 @@ Betriebsregel „Leitstelle vor Agent“ bleibt trotzdem.
   Update ab (`precheck_vetting_unavailable`); die Verbindung bleibt. Mehr als 5000 Einträge bleiben ein
   Protokollverstoss. Das Ereignis `vet_refused` nennt bei einem freigegebenen Host das Feld, begrenzt wie die anderen;
   das Ereignis `vet` protokolliert nur eine Anfrage innerhalb der Grenzen eines freigegebenen Hosts. Ein Host, der nicht
-  freigegeben ist, hat keinen Lauf: seine Anfrage erhält `no_running_update`, und nichts wird protokolliert.
+  freigegeben ist, erhält keine Antwort: Seine Anfrage wird nicht gelesen (unten).
 - Der Agent fragt nie mit dem, was die Leitstelle ablehnt: eine Version mit einem Steuerzeichen bleibt als
   übersprungener Eintrag des Inventars auf dem Host (so bietet ein Auffrischen der Abhängigkeiten sie nie an), und ein
   geplanter Eintrag mit Leerraum um seine Version, einem Steuerzeichen darin oder mehr als 1024 Bytes bricht das Update
   mit dem eigenen `failed_package_manager` des Agenten ab, bevor die Leitstelle gefragt wird.
+
+**Vor der Freigabe, und wessen Nachricht es ist**
+([ADR-0277](../docs/adr/0277-a-host-speaks-only-for-itself-and-a-waiting-host-for-nothing.md)):
+- Ein Host, der nicht freigegeben ist, wird gehört und sonst nichts. Von seiner Verbindung nimmt die Leitstelle den
+  Heartbeat; jede andere Nachricht fällt weg, bevor sie gelesen wird - nicht gespeichert, nicht protokolliert, nicht
+  beantwortet, nichts dafür signiert -, gleich welcher Art. Das Register wird bei jeder Nachricht gefragt, eine
+  Freigabe gilt also ab der nächsten Nachricht auf derselben Verbindung.
+- Das Register schreibt den Beginn einer Installation nur für einen freigegebenen Host.
+- Das Ergebnis eines Auftrags zählt nur von dem Host, an den der Auftrag ging: Ein Selbst-Update, das auf den
+  nächsten Agenten des Hosts wartet (10.4), wird über Host und Auftrags-ID zusammen gefunden.
+- `time`, `event` und `node` eines Ereignisses setzt die Leitstelle: Ein Feld dieses Namens in dem, was ein Host
+  meldet, wird nicht geschrieben.
 
 **Signierte Challenge** ([ADR-0170](../docs/adr/0170-the-hub-signs-its-challenge-and-the-agent-checks-its-key.md)):
 - Der Agent schickt eine eigene Nonce, 32 Zufallsbytes in Base64, im Header `Vordr-Challenge-Nonce` der
@@ -488,6 +504,7 @@ Ergebnisse (`problem` = setzt `binary_sensor.<node>_problem`):
 | `precheck_version_too_new` | pip/npm-Update: eine Version des Plans ist jünger als `packages.min_age_days` | warten, bis sie alt genug ist | nein |
 | `precheck_vetting_unavailable` | pip/npm-Update: die Leitstelle konnte den Plan nicht prüfen; das Detail nennt den Code der Leitstelle - `missing` oder `stale` (keine oder veraltete OSV-Daten), `no_running_update` oder `vet_out_of_bounds`: der Agent fragte mit einem Plan, den die Leitstelle nicht nimmt, was der Agent dieses Repositorys nie tut (6.2) - oder sagt, dass keine Antwort kam | `missing`, `stale`, keine Antwort: Schwachstellendaten der Leitstelle prüfen; `vet_out_of_bounds`: den Agenten des Hosts ansehen, seine Version und woher er stammt | ja |
 | `precheck_not_from_registry` | npm-Update: ein Eintrag des Plans kommt nicht aus der Registry (anderer Host, git, Datei; [ADR-0128](../docs/adr/0128-check-npm-tarball-origins-and-let-npm-12-fetch-them.md)); installiert wurde nichts | ansehen, wohin die Abhängigkeit zeigt; einen solchen Ort von Hand aktualisieren | ja |
+| `precheck_writable_by_others` | pip/npm-Update: ein anderes Konto als das, unter dem das Update läuft, und als die Administratoren des Hosts kann den Ort, ein Programm, das das Update startet, oder einen Ordner darüber ändern, oder der Agent konnte es nicht feststellen ([ADR-0282](../docs/adr/0282-a-package-update-starts-nothing-that-another-account-can-change.md)); gestartet wurde nichts | dieses Recht auf dem Host nehmen oder den Ort verlegen; oder ihn mit dem Grund in `packages.update_writable_by_others` nennen | ja |
 | `failed_package_manager` | Paketmanager mit Fehler beendet; Exit-Code und Ergebnis der Nachprüfung als Attribute | Auszug lesen | ja |
 | `failed_verification` | der Lauf meldet Erfolg, die Nachprüfung findet aber noch ausstehende Updates oder eine unterbrochene Paketdatenbank | Auszug lesen | ja |
 | `failed_health` | der Lauf ging durch, aber eine Prüfung aus `health:` der `agent.yaml` (Dienst, Container, HTTP) schlägt nach 3 Minuten noch fehl | genannten Dienst ansehen | ja |
@@ -657,7 +674,7 @@ Name „Vördr <node>“, Kennung `("vordr", "host:<node>")`, Hersteller „Vör
 | `sensor.vordr_<id>_security_updates` | sensor | Sicherheitsupdates | Anzahl | wie oben |
 | `sensor.vordr_<id>_last_report` | sensor (timestamp) | Letzte Meldung | Zeitpunkt des letzten `report` | immer |
 | `binary_sensor.vordr_<id>_reboot_required` | binary_sensor | Neustart nötig | an/aus; **unbekannt**, wenn kein Signal antwortete (`checked` leer, z. B. ein Agent, der nicht jeden Prozess lesen kann, 7.4); Attribute `reason`, `packages`, `checked`, `services` | immer |
-| `binary_sensor.vordr_<id>_problem` | binary_sensor (problem) | Update-Problem | an bei `offline` (nach `offline_after_min`, Standard 10; nicht, solange der Host angekündigt hat, dass er schläft oder herunterfährt, siehe 11.1), Codes mit `problem` (7.3), `check_failed`, `stale`; Attribute `reason`, `reasons`, `next_step`, `check_failed_code` – Codes, die HA übersetzt (design/ha-integration.de.md, 6b) –, dazu `failed_install` (Auftrag, Umfang, Code, Zeiten, Auszug, Laufprotokoll), solange ein gescheiterter Install der Systempakete gemerkt ist (ADR-0124), nicht im Recorder | immer |
+| `binary_sensor.vordr_<id>_problem` | binary_sensor (problem) | Update-Problem | an bei `offline` (nach `offline_after_min`, Standard 10; nicht, solange der Host angekündigt hat, dass er schläft oder herunterfährt, siehe 11.1), Codes mit `problem` (7.3), `check_failed`, `stale`, `view_too_large` (12); Attribute `reason`, `reasons`, `next_step`, `check_failed_code` – Codes, die HA übersetzt (design/ha-integration.de.md, 6b) –, dazu `failed_install` (Auftrag, Umfang, Code, Zeiten, Auszug, Laufprotokoll), solange ein gescheiterter Install der Systempakete gemerkt ist (ADR-0124), nicht im Recorder | immer |
 | `binary_sensor.vordr_<id>_online` | binary_sensor (connectivity) | Verbunden | Tunnel steht (sofort, ohne Karenz) | immer |
 | `sensor.vordr_<id>_malicious_packages` | sensor | Schädliche Pakete | installierte pip/npm-Pakete, die OSV als Schadsoftware führt; Attribut `findings` (11.2) | der Agent schickt einen Paketbestand |
 | `sensor.vordr_<id>_vulnerable_packages` | sensor | Verwundbare Pakete | Pakete mit bekannter Schwachstelle; Attribute `findings` (je Fund auch `reach` und `held_by`, ADR-0129), `waiting`, `locations`, `packages_total`. Die Listen (`findings`, `locations`, `undecided`, bei den veralteten Paketen `updates`) stehen nur im Zustand, nicht in der Historie (ADR-0101) | wie oben |
@@ -695,9 +712,17 @@ Eine `update`-Entität erwartet zwei Versionen; für eine Paketmenge gibt es kei
   die letzte Prüfung es nennt, wo eine Quelle das tut, etwa eine Proxy-Instanz für ihr Gerät
   ([ADR-0210](../docs/adr/0210-the-hub-takes-the-system-from-each-check.md)).
 - `latest_version`: gleich `installed_version`, wenn nichts aussteht oder der Install-Knopf nichts davon nähme, sonst
-  z. B. `12 ausstehend (3 Sicherheit)`; `null` (unbekannt), wenn die Prüfung scheiterte. „Überspringen“ in HA gilt nur,
-  bis sich die Menge ändert. Geprüft: HA vergleicht zuerst auf Gleichheit; zwei verschiedene Freitexte kann
-  AwesomeVersion nicht vergleichen, dann gilt die Entität als `on`.
+  z. B. `12 ausstehend (3 Sicherheit) · 3f9a2c1b`; `null` (unbekannt), wenn die Prüfung scheiterte. Geprüft: HA
+  vergleicht zuerst auf Gleichheit; zwei verschiedene Freitexte kann AwesomeVersion nicht vergleichen, dann gilt
+  die Entität als `on`.
+- **„Überspringen“ in HA gilt nur, bis sich die Menge ändert**
+  ([ADR-0274](../docs/adr/0274-the-version-of-an-update-entity-names-what-its-button-would-take.md),
+  seit Integration 0.68.0). HA merkt sich das Überspringen als Text von `latest_version`, und die Anzahlen allein
+  sind für eine andere, gleich grosse Menge dieselben. Darum benennt die Leitstelle in `installable_id` die Menge,
+  die der Install-Knopf nähme: 8 Hexziffern eines Hashs über jeden Namen und jede Zielversion, aus dem ganzen
+  Bericht, nicht aus der für die Sicht gekürzten Liste. Die Integration hängt sie an. Dasselbe gilt für
+  pip/npm-Orte (11.4) und Container-Images (11.5), dort über den Digest des Neubaus, denn ein Neubau behält sein
+  Tag. Eine ältere Leitstelle schickt sie nicht; dann stehen die Anzahlen allein.
 - **`on` nur, wenn Vördr etwas installieren würde** ([ADR-0106](../docs/adr/0106-update-entity-on-only-when-vordr-would-install.md),
   seit Leitstelle 0.22.0 und Integration 0.20.0):
   - Die Leitstelle meldet je Host `installable`: so viele ausstehende Updates nähme der Install-Knopf nach der
@@ -719,6 +744,10 @@ Befehle kommen als `command` über `/v1/ha` ([ha-integration.de.md](ha-integrati
 `remove_older:<winget-paket>/<version>`, `remove_runner:<schlüssel>`, `remove_old_files:<ordner>`, `reboot`, `agent_update`, dazu die Befehle für pip/npm-Orte und
 Container-Images (11.4, 11.5). Die Leitstelle prüft jeden gegen die Verben und die gemeldete Richtlinie des Hosts und
 gegen die Rolle des Clients (12), bevor sie einen Auftrag signiert; der Agent prüft trotzdem selbst.
+
+In Home Assistant geht ein Befehl, den ein angemeldeter Benutzer anstösst, nur hinaus, wenn dieser Benutzer
+Administrator ist; `check` steht allen offen, und eine Automation, die ohne Benutzer läuft, wird angenommen
+(ha-integration.de.md 4, [ADR-0279](../docs/adr/0279-what-changes-a-host-needs-an-administrator-of-home-assistant.md)).
 
 Übernommen aus dem Vorbild-Projekt: Entitäten entstehen und verschwinden nur auf eine vollständige Sicht hin, und
 „noch nicht entschieden“ ist etwas anderes als „soll nicht existieren“ (Tri-State, ha-integration.de.md 6a).
@@ -762,6 +791,7 @@ install:
   timeout_min: 60
   hold:                             # Windows: winget-Pakete, die kein Install nimmt (11.1, ADR-0229)
     - {source: winget-package, package: Example.BackupClient, reason: "ihr Server bleibt auf 2.x"}
+  msix_in_user_session: false       # Windows: MSIX-Pakete als angemeldeter Benutzer aktualisieren (11.1, ADR-0276)
 reboot:
   allowed: false
   window: {days: [sun], start: "03:00", end: "04:00"}
@@ -819,7 +849,8 @@ Junction führt oder nicht auf einer lokalen Platte liegt; unter Linux `/tmp` un
    für dessen Schlüssel führt, entschieden unter der Sperre des Registers; ein abgelehnter Host bleibt abgelehnt. Das
    Ereignisprotokoll nennt den Client (`approve`, `approve_refused` mit seinem Code). Ablehnen und Vergessen bleiben am
    Hub ([ADR-0192](../docs/adr/0192-an-admin-home-assistant-may-approve-a-waiting-host-when-the-hub-allows-it.md)).
-4. Erst danach entstehen die HA-Entitäten, und der Hub nimmt Meldungen an.
+4. Erst danach entstehen die HA-Entitäten, und der Hub nimmt Meldungen an. Bis dahin nimmt er vom Host nichts als
+   den Heartbeat (6.2, [ADR-0277](../docs/adr/0277-a-host-speaks-only-for-itself-and-a-waiting-host-for-nothing.md)).
 
 Vor Schritt 1 kommt der Agent auf den Host. Unter Linux erledigt das `vordr-agent install` allein aus der Binary
 ([ADR-0169](../docs/adr/0169-the-linux-agent-installs-itself-from-one-binary-and-one-command.md)); der Befehl ist dafür
@@ -1407,6 +1438,24 @@ PowerShell. So kann sie lesen, wer den Host überwacht, und keine Regel für ver
   - **Wo sie erscheint:** Als `older_beside` mit beiden Versionen: im Bericht, in der Ansicht der Leitstelle, in HA als
     Attribut der ausstehenden Updates (Integration 0.61.0) und in `vordr-hub show`. Die Ansicht sagt auch, ob der Host
     sie selbst deinstallieren kann, und warum nicht.
+- **MSIX-Pakete** ([ADR-0275](../docs/adr/0275-the-windows-service-leaves-msix-packages-to-the-user.md)):
+  Windows registriert für LocalSystem kein MSIX-Paket. Ein Update, das als solches kommt, kann der Dienst deshalb nicht
+  installieren.
+  - **Woran es erkannt wird:** Für jedes aktualisierbare Paket fragt das Skript winget, welchen Installer das Update
+    nähme. Ein Programm, das ein MSIX-Paket ist, aber von einem gewöhnlichen Installer aktualisiert wird, bleibt ein
+    Update wie jedes andere.
+  - **Was daraus wird:** Beim Dienst ist es nicht ausstehend, kein Install nimmt es, und es löst kein Problem aus. Der
+    Store oder winget aktualisiert es in der Sitzung des Benutzers, der es hat. Ein Agent im Vordergrund installiert es
+    wie bisher.
+  - **Wo es erscheint:** Jeder Check nennt diese Pakete im Fakt `winget_msix_not_by_service`.
+  - **In der Sitzung des Benutzers** ([ADR-0276](../docs/adr/0276-the-service-updates-msix-packages-in-the-users-session-where-agent-yaml-allows-it.md)):
+    Mit `install.msix_in_user_session: true` lässt der Dienst sie von winget in der Sitzung der angemeldeten Person
+    auflisten und aktualisieren, mit deren Rechten. Dann sind sie ausstehend wie jedes andere Update. Ein Install nimmt
+    sie zuletzt, jedes in der Sitzung, in der es gefunden wurde.
+    - Der Benutzer beherrscht diesen Prozess. Seine Antwort ist in Zeit, Grösse und Form begrenzt, und kein Paketname
+      daraus erreicht, was LocalSystem ausführt.
+    - Der Fakt `winget_user_session` sagt `none` (niemand angemeldet), `answered` oder `no_answer`. Solange niemand
+      angemeldet ist, sind die Pakete nicht ausstehend.
 - **Install:** `Update-WinGetPackage -Mode Silent` je Paket, nacheinander, in einem PowerShell-Prozess. Er meldet je
   Paket eine JSON-Zeile mit winget's eigenem Status (`PSInstallResultStatus`), dem Exit-Code des Installers und
   `RebootRequired`. Daraus:
@@ -1435,15 +1484,22 @@ PowerShell. So kann sie lesen, wer den Host überwacht, und keine Regel für ver
   hinterlassen dort wochenlang Einträge, auf einem gewöhnlichen PC oft über tausend.
 - **Dienst** ([ADR-0015](../docs/adr/0015-windows-service-localsystem.md)):
   `vordr-agent install-service` (als Administrator) macht alles in einem Schritt:
-  - prüft zuerst alles, was ablehnen kann, und ändert bis dahin nichts (Exit 2): Adminrechte, `agent.yaml`, mit
-    `hub-check` die Leitstelle und ihren Schlüssel (6.3), eine schon installierte `agent.yaml`, Dienstverwaltung und
-    vorhandenen Dienst;
+  - prüft zuerst alles, was ablehnen kann, und ändert bis dahin nichts (Exit 2): Adminrechte, `agent.yaml`, die
+    Ordner, die der Dienst liest, mit `hub-check` die Leitstelle und ihren Schlüssel (6.3), eine schon installierte
+    `agent.yaml`, Dienstverwaltung und vorhandenen Dienst;
+  - übernimmt keinen Ordner, über den ein anderes Konto verfügt
+    ([ADR-0283](../docs/adr/0283-the-windows-service-install-takes-over-no-folder-another-account-controls.md)):
+    `%ProgramData%\vordr`, `state_dir` und `%ProgramFiles%\Vordr` fehlen entweder oder sind Ordner (keine Verweise),
+    die SYSTEM, den Administratoren oder TrustedInstaller gehören und keinem anderen Konto ein Recht geben, sie zu
+    ändern, samt allem darin und jedem Ordner darüber. Sonst lehnt es mit dem Code `folder_not_safe` ab und nennt die
+    Befunde und den nächsten Schritt;
   - ersetzt eine abweichende `agent.yaml` in `%ProgramData%\vordr` nur mit `--replace-config "<grund>"`, wie
     `install-agent.sh` unter Linux: alte Datei als `agent.yaml.bak-<zeit>`, Abweichung angezeigt, Grund ins
     `agent.log` (unter Windows das Log des Agenten, wie unter Linux das Systemlog). Ohne Grund lehnt es ab und nennt
     beide Dateien und den nächsten Schritt;
-  - installiert PowerShell 7 (als MSI) und das Modul für alle Benutzer, gibt `%ProgramData%\vordr` und `state_dir` nur
-    SYSTEM und Administratoren frei, lädt das Schlüsselpaar des Agenten aus `state_dir` oder erzeugt es dort (nach den
+  - installiert PowerShell 7 (als MSI) und das Modul für alle Benutzer, legt einen fehlenden Ordner in einem Aufruf
+    mit seinen Rechten an, gibt `%ProgramData%\vordr` und `state_dir` samt allem darin ihre Rechte neu (nur SYSTEM und
+    Administratoren), lädt das Schlüsselpaar des Agenten aus `state_dir` oder erzeugt es dort (nach den
     Rechten des Ordners, vor dem Start des Dienstes) und sichert die alte `agent.yaml`, solange ein vorhandener Dienst
     noch läuft;
   - hält erst dann den Dienst an, legt die Binary nach `%ProgramFiles%\Vordr` (die vorige bis zum Erfolg als
@@ -1603,6 +1659,12 @@ Kennung nach den Regeln der App-Kennungen:
 - **Kein Paketmanager läuft, niemand draussen wird gefragt.** Der Agent liest nur die Metadaten, die pip und npm
   hinterlassen. Das geht als root und als LocalSystem gleich, auch in fremden Benutzerprofilen, und kostet wenig
   (knapp 3000 Pakete unter Windows: etwa 3 s).
+- **Nur reguläre Dateien, und kein Warten.** Jeder Leser des Inventars öffnet eine Datei, ohne auf einen Schreiber
+  zu warten, und fragt die geöffnete Datei, was sie ist: Eine Pipe, ein Gerät, ein Socket oder ein Ordner, wo
+  Metadaten hingehören, wird nicht gelesen und zählt als übersprungener Eintrag, der Rest des Orts wird gelesen.
+  Einem Link wird gefolgt. Eine Datei, die ganz gelesen wird, wird nur bis zu ihrer Grenze gelesen; darüber zählt
+  sie als nicht vorhanden
+  ([ADR-0280](../docs/adr/0280-the-agent-reads-only-regular-files-and-waits-for-none.md)).
 - **Bekannte Orte** (`packages.detect`, Standard an):
   - Linux: `/usr/lib/node_modules`, `/usr/local/lib/node_modules`, `/usr/local/lib/python3*/{dist,site}-packages`,
     `~/.local/lib/python3*/site-packages` von root und `/home/*`, pipx (`~/.local/share/pipx/venvs/*`,
@@ -1902,7 +1964,8 @@ keinen. Die Host-Sicht listet höchstens 100 Pakete (`MaxUpdates`), die Zahlen s
 Begründungen: [ADR-0069](../docs/adr/0069-package-updates-by-button-only.md) (nur per Knopf),
 [ADR-0070](../docs/adr/0070-hub-vets-and-signs-the-update-plan.md) (signierte Prüfung des Plans),
 [ADR-0071](../docs/adr/0071-no-code-during-install.md) (kein Code beim Installieren),
-[ADR-0068](../docs/adr/0068-minimum-age-for-target-versions.md) (Mindestalter).
+[ADR-0068](../docs/adr/0068-minimum-age-for-target-versions.md) (Mindestalter),
+[ADR-0282](../docs/adr/0282-a-package-update-starts-nothing-that-another-account-can-change.md) (nichts, was andere ändern können).
 
 pip- und npm-Pakete lassen sich per Knopf aktualisieren, je Paket oder je Ort, ausgelöst in HA. Lieferkettenangriffe
 kommen meist als bösartige neue Version, des Pakets selbst oder einer Abhängigkeit. Darum ist jeder Schritt eine Schranke,
@@ -1912,14 +1975,15 @@ und die Schranken stehen im Agenten (die Leitstelle kann nur anfragen):
 |---|---|
 | **Nur erlaubte Orte** | `packages.update` in `agent.yaml` nennt die Orte (Kennungen, `*` erlaubt). Standard: keiner. Nur `venv` (auch pipx) und npm (`npm-global`, `npm-dir`); pip ausserhalb einer Umgebung bleibt beim System oder beim Benutzer. Das Wartungsfenster (`install.window`) gilt wie für apt, samt der Ausnahme mit Grund (6.4). |
 | **Kein automatisches Update** | Es gibt keinen Weg dazu: `install.auto` kennt nur `security` und `all`; die Leitstelle startet Paket-Updates nie selbst. |
+| **Nichts, was andere ändern können** | Vor dem ersten Kommando - schon der Plan startet den Interpreter des Orts - sieht der Agent nach, wer ändern kann, was das Update startet: jeden Eintrag des Orts; jedes Programm, das es startet, samt dem Ordner, in dem es liegt (den Interpreter der Umgebung und unter Windows den, aus dem sie entstand; npm); die Konfiguration von npm neben einem globalen Ort; und die Ordner darüber. Das dürfen nur das Konto, unter dem das Update läuft, und die Administratoren des Hosts: unter Linux nach Besitzer, Rechtebits und Zugriffssteuerungsliste, unter Windows nach Besitzer und Zugriffsliste. Ein anderes Konto oder ein Eintrag, der sich nicht beurteilen lässt → `precheck_writable_by_others` mit dem Eintrag und dem Konto, und nichts wird gestartet. `packages.update_writable_by_others` nennt einen Ort, der trotzdem aktualisiert wird, mit einem Grund; der Agent protokolliert, was er gefunden hat ([ADR-0282](../docs/adr/0282-a-package-update-starts-nothing-that-another-account-can-change.md)). |
 | **Mindestalter** | Jedes Ziel ist der Kandidat (11.3), am Lauf neu vom Register erfragt. Die **Abhängigkeiten** auch: npm löst mit `--before <jetzt − min_age_days>` auf, also nur Releases, die damals schon öffentlich waren. pip kennt das nicht verlässlich; der Agent prüft jede Version des Plans selbst am Register (neueste Datei, nicht zurückgezogen). Zu jung → `precheck_version_too_new`. **Ausnahme Sicherheitskorrektur** ([ADR-0111](../docs/adr/0111-shorter-minimum-age-for-security-fixes.md)): Pakete, die die Leitstelle im signierten Auftrag als `security_fix` nennt (direkte Pakete mit `fix`, beim Auffrischen die Abhängigkeiten mit Fund), nimmt der Agent mit `min_age_days_security`. Alles andere im Plan bleibt bei `min_age_days`: npm löst dann mit `--before` der kurzen Frist auf, und der Agent prüft jeden neuen Eintrag am Register. Ein Auftrag für einen ganzen Ort mit Korrekturen und anderen Paketen läuft in zwei Teilen: zuerst die Korrekturen allein mit der kurzen Frist, dann der Rest mit `min_age_days`. Beim Auffrischen gilt die kurze Frist nur für das Release, das an die Stelle einer Kopie mit Fund tritt (gleicher Pfad im Lock). |
-| **Ganzer Plan vor jeder Änderung** | pip: `install --dry-run --report`; npm: `install --package-lock-only` in einem leeren Ordner (global) oder in einer Kopie von `package.json` und Lock (Projekt, Node-RED). Der Plan ist alles, was danach installiert wäre und vorher nicht war (Name und Version, nicht der Pfad: npm verschiebt Pakete im Baum). Global gibt es keine alte Lock-Datei; „vorher“ ist dort, was der Ort installiert hat ([ADR-0105](../docs/adr/0105-global-npm-plan-leaves-out-what-is-installed.md), seit Agent 0.12.1). |
+| **Ganzer Plan vor jeder Änderung** | pip: `install --dry-run --report`; npm: `install --package-lock-only` in einem leeren Ordner (global) oder in einer Kopie von `package.json` und Lock (Projekt, Node-RED). Der Plan ist alles, was danach installiert wäre und vorher nicht war (Name und Version, nicht der Pfad: npm verschiebt Pakete im Baum). Global gibt es keine alte Lock-Datei; „vorher“ ist dort, was der Ort installiert hat ([ADR-0105](../docs/adr/0105-global-npm-plan-leaves-out-what-is-installed.md), seit Agent 0.12.1). Die Dateien, die das Update dafür liest - Lock-Dateien, `package.json`, den Bericht von pip -, liest es nur als gewöhnliche Dateien und bis zu einer Grenze; sonst `failed_package_manager` ([ADR-0280](../docs/adr/0280-the-agent-reads-only-regular-files-and-waits-for-none.md), [ADR-0282](../docs/adr/0282-a-package-update-starts-nothing-that-another-account-can-change.md)). |
 | **Nur aus der Registry** | Jeder Eintrag des Plans hat in der Lock-Datei des Plans keine `resolved`-URL (im Paket seines Elternteils gebündelt) oder eine auf der Registry: gleiches Schema, gleicher Host, Pfad darunter. Ein anderer Host, git oder eine Datei → `precheck_not_from_registry`, vor der Prüfung durch die Leitstelle und vor jeder Änderung. Dafür ruft der Agent npm mit `--allow-remote=all` auf: npm 12 hält manche Registry-Tarballs für entfernte und lehnte sonst etwa ein globales Node-RED ab ([ADR-0128](../docs/adr/0128-check-npm-tarball-origins-and-let-npm-12-fetch-them.md)); npm 11 übergeht die Option. |
 | **Nie eine Version, die OSV kennt** | Der Agent schickt den Plan (`vet`, nur an eine Leitstelle mit Merkmal `vet`). Die Leitstelle prüft jeden Eintrag gegen ihre OSV-Daten und antwortet mit einer **signierten Aussage** (Kontext `vordr/vet/v1`, gebunden an Auftrag und Host, höchstens 5 min alt). Der Agent nimmt nur eine Aussage an, die jeden Eintrag des Plans nennt und keinen sonst. Ein markierter Eintrag → `precheck_version_flagged`. Keine oder veraltete Daten, keine Antwort, eine Anfrage ausserhalb der Grenzen der Leitstelle (6.2, ganz, nie zum Teil) → `precheck_vetting_unavailable`. Die Leitstelle antwortet nur für einen laufenden Paket-Auftrag dieses Hosts. Eine Version, die OSVs Ordnung nicht lesen kann, gilt nicht als sauber. |
 | **Genau der geprüfte Plan** | pip: `install --no-deps` mit allen Versionen des Plans gepinnt; nichts wird neu aufgelöst. npm: dasselbe `--before`, also dieselbe Auflösung. |
 | **Kein Code beim Installieren** | npm mit `--ignore-scripts`, pip nur Wheels (`--only-binary=:all:`), es sei denn `packages.allow_scripts` bzw. `packages.allow_sdist` nennen den Ort. Install-Skripte sind der übliche Weg bösartiger npm-Pakete. |
 | **Nachprüfen** | Den Ort neu lesen: jedes Ziel in seiner Version, sonst `failed_verification`. pip zusätzlich `pip check`, vor und nach der Installation: Nur was es vorher nicht gemeldet hat, lässt den Lauf scheitern ([ADR-0231](../docs/adr/0231-pip-check-fails-an-update-only-for-what-it-did-not-report-before.md)). Danach die `health:`-Prüfungen wie bei apt. |
-| **Als Besitzer** | Unter Linux laufen pip und npm als Besitzer des Orts (uid/gid, `HOME`), damit z. B. ein Node-RED-Benutzer seine Dateien behält. Unter Windows läuft der Dienst als LocalSystem; was er in ein Benutzerprofil schreibt, erbt dessen Rechte. |
+| **Als Besitzer** | Unter Linux laufen pip und npm als Besitzer des Orts (uid/gid, `HOME`), damit z. B. ein Node-RED-Benutzer seine Dateien behält. Unter Windows läuft der Dienst als LocalSystem; was er in ein Benutzerprofil schreibt, erbt dessen Rechte. Ein Ort in einem Benutzerprofil gehört diesem Benutzer, nicht dem Konto des Updates: „Nichts, was andere ändern können“ lehnt ihn ab, ausser `agent.yaml` nennt ihn. |
 | **Namen nie als Option** | Ein Name beginnt mit Buchstabe oder Ziffer (PEP 508, npm), sonst kommt er weder in den Bestand noch in einen Auftrag. Sonst wäre `--index-url=…` ein „Paketname“. |
 
 - **Auftrag:** `install` mit Umfang `pkg:<ort>` (alle Kandidaten des Orts) oder `pkg:<ort>/<name>`. Ort und Name stammen
@@ -1927,11 +1991,13 @@ und die Schranken stehen im Agenten (die Leitstelle kann nur anfragen):
   Ort) und, bei einem Namen, wo der Kandidat sauber ist. Die Version wählt der Agent, nie die Leitstelle.
 - **Ältere Agenten** verstehen `pkg:` nicht; ihnen schickt die Leitstelle nichts, weil sie keinen Ort mit `update`
   melden.
-- **Ablauf im Agenten:** Vorprüfung (5 %), Plan, Prüfung durch die Leitstelle, dann Laufjournal und Installation (50 %),
-  Nachprüfung, `health:` (97 %). Bis zur Installation ändert sich nichts.
+- **Ablauf im Agenten:** Vorprüfung (5 %) mit dem Blick darauf, wer den Ort ändern kann, Plan, Prüfung durch die
+  Leitstelle, dann Laufjournal und Installation (50 %), Nachprüfung, `health:` (97 %). Bis zur Installation ändert
+  sich nichts.
 - **HA:**
   - je aktualisierbarem Ort eine Update-Entität `update.vordr_<id>_packages_<ort>` („Pakete <ort>“): installiert
-    „<n> Pakete“, neueste z. B. „3 veraltet, 1 bereit“; ohne bereiten Kandidaten (alle zu neu oder markiert) ist sie `off`
+    „<n> Pakete“, neueste z. B. „3 veraltet, 1 bereit · 3f9a2c1b“ mit der `installable_id` des Orts (8.3); ohne
+    bereiten Kandidaten (alle zu neu oder markiert) ist sie `off`
     ([ADR-0106](../docs/adr/0106-update-entity-on-only-when-vordr-would-install.md));
   - die Zusammenfassung zeigt zuerst, was ein Update jetzt nimmt, dann „zu neu“ und „von OSV markiert“;
   - Installieren aktualisiert den Ort, der Dienst `vordr.update_package` (Ziel: diese Entität, Feld `package`) ein
@@ -1943,6 +2009,8 @@ und die Schranken stehen im Agenten (die Leitstelle kann nur anfragen):
     ganzen Ort. Dann je Paket aktualisieren oder `allow_sdist` setzen.
   - Eine Linux-venv auf einem Windows-Laufwerk: Der Windows-Agent findet keinen Interpreter und meldet das, statt zu
     raten.
+  - Ein Ort in einem Benutzerprofil unter Windows oder einer, den eine Gruppe beschreiben darf:
+    `precheck_writable_by_others`, mit dem Eintrag und wer ihn ändern kann.
 - **Nicht gebaut:** pip ausserhalb von Umgebungen (`pip-site`), `npm link`-Pakete, Rückbau eines Updates (`npm`/pip
   haben keinen; der vorige Stand ist im Laufprotokoll und im Backup).
 
@@ -1958,7 +2026,8 @@ Schritt 1 seit Agent 0.12.0, Integration 0.19.0):
 - **Ablauf im Agenten**, mit denselben Schranken wie ein Update:
   1. Welche: Der Agent bietet der Leitstelle alle Abhängigkeiten an, die dort installiert sind (`vet`), die signierte
      Antwort markiert die mit Fund.
-  2. Plan: `npm update <namen> --package-lock-only` mit demselben `--before` in einer Kopie von `package.json` und Lock.
+  2. Plan: zuerst der Blick darauf, wer den Ort ändern kann, wie beim Update (ADR-0282). Dann
+     `npm update <namen> --package-lock-only` mit demselben `--before` in einer Kopie von `package.json` und Lock.
      Der Plan ist, was die neue Lock-Datei hat und die alte nicht. Jeder Eintrag muss aus der Registry kommen, sonst
      `precheck_not_from_registry` (ADR-0128, wie beim Update).
   3. Prüfung durch die Leitstelle: Ist die geplante Version einer genannten Abhängigkeit weiter markiert, bleibt sie
@@ -2321,6 +2390,10 @@ Aktualisieren von Compose-Diensten auf den Neubau ihres Tags per Knopf
   - Meldet ein wartender Befehl beim Start `already_in_state` (der Agent hat die Release schon), kommt der nächste
     dran.
   - Die Backup-Prüfung vor dem Installieren gilt zum Zeitpunkt des Befehls.
+  - Ob der Client ihn starten darf, wird neu entschieden, wenn er an der Reihe ist: Der Client ist noch freigegeben,
+    und seine Rolle erlaubt das Verb noch. Sonst wird nichts signiert, `queued_job_started` trägt
+    `client_not_approved` oder `role_forbids`, und der nächste wartende Befehl kommt dran
+    ([ADR-0281](../docs/adr/0281-a-waiting-command-is-decided-again-when-its-turn-comes.md)).
   Ergebnisse als feste Codes (`ok`, `unknown_node`, `fingerprint_mismatch`, `not_connected`, `not_approved`,
   `verb_unsupported_by_agent`, `timeout`, …). `vordr-hub key` zeigt den öffentlichen Hub-Schlüssel für
   `agent.yaml`, den hybriden und den Ed25519-Schlüssel; dort darf jeder der beiden stehen (6.2).
@@ -2328,6 +2401,22 @@ Aktualisieren von Compose-Diensten auf den Neubau ihres Tags per Knopf
   ein bekannter Host mit anderem Schlüssel wird abgewiesen, bis er mit `forget` entfernt ist. Das Register behält die
   Felder eines Hello, eines Berichts, eines Inventars und eines Auftragsstatus nur innerhalb ihrer Grenzen (6.2).
 - Prüft HA-Befehle gegen die gemeldete Richtlinie des Hosts, bevor er signiert.
+- **Grösse dessen, was ein Client bekommt**
+  ([ADR-0278](../docs/adr/0278-one-hosts-reports-cost-no-other-host-its-view.md)): Ein Client liest eine Nachricht von höchstens
+  4 MiB, und der Snapshot enthält die Sicht jedes Hosts.
+  - Die Sicht eines Hosts hat höchstens 256 KiB JSON (`wire.MaxHostView`). Darüber schickt die Leitstelle eine
+    verkleinerte Sicht: wer der Host ist, was Leitstelle und Richtlinie des Hosts sagen, vom letzten Lauf das, woran
+    man denselben Lauf erkennt, und das Problem `view_too_large` als ersten seiner Gründe. Was der Host meldet,
+    fehlt, und `last_report` ist leer; die Entitäten, die von einer Meldung abhängen, bleiben also und zeigen
+    unbekannt. Ist auch das zu gross, eine blosse Sicht: Name, Verbindung, Problem, vom Lauf Auftrag, Verb und
+    Zustand.
+  - Alle Sichten zusammen passen in eine Nachricht. Wenn nicht, werden die grössten zuerst in denselben Schritten
+    gekürzt, gleich grosse nach Namen, im Snapshot wie in jeder Änderung danach.
+  - Gekürzt wird, was hinausgeht. Ringe und automatisches Installieren urteilen über die ganze Sicht, und
+    `vordr-hub show --json` gibt sie aus; dort lässt sich lesen, was sie gross gemacht hat.
+  - Das Ereignis `host_view_cut` nennt den Host (`cut`: `reduced` oder `bare`, `bytes`, `sent`, und `limit`, wo die
+    Sicht allein darüber lag), höchstens einmal je Stunde und Host; `snapshot_too_large` sagt, dass auch blosse
+    Sichten nicht in eine Nachricht passen.
 - **Sicherheitsfunde** von Windows-Hosts ([security-findings.de.md](security-findings.de.md) 6,
   [ADR-0216](../docs/adr/0216-findings-are-data-compared-with-the-inventory-never-a-path-to-act-on.md)): Die Leitstelle
   behält pro Host das letzte Sicherheitsinventar und die Fundliste, die ihr ein freigegebener Client mit Rolle

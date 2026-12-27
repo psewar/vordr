@@ -2,7 +2,9 @@ package agent
 
 import (
 	"context"
+	"log"
 	"net/http"
+	"os"
 	"strings"
 	"sync"
 	"time"
@@ -46,6 +48,10 @@ func NewPackageUpdates(cfg policy.Packages) *PackageUpdates {
 		}}
 }
 
+// planLog: where a dry run on the command line says that it goes on under packages.update_writable_by_others
+// (ADR-0282); its result goes to standard output.
+var planLog = log.New(os.Stderr, "", 0)
+
 // PlanUpdate shows what an update of a location (or one package of it) would install, without the policy's
 // packages.update, without the hub and without changing anything (vordr-agent packages --plan).
 func PlanUpdate(ctx context.Context, cfg policy.Packages, location, name string) inventory.UpdateResult {
@@ -54,7 +60,8 @@ func PlanUpdate(ctx context.Context, cfg policy.Packages, location, name string)
 	for _, l := range p.Collect() {
 		if l.ID == location {
 			u := &inventory.Updater{Exec: p.Exec, Reg: p.Reg, Now: time.Now, MinAge: cfg.MinAge(),
-				Scripts: policy.Matches(cfg.AllowScripts, l.ID), Sdist: policy.Matches(cfg.AllowSdist, l.ID)}
+				Scripts: policy.Matches(cfg.AllowScripts, l.ID), Sdist: policy.Matches(cfg.AllowSdist, l.ID),
+				Despite: cfg.WritableByOthers(l.ID), Logf: planLog.Printf}
 			return u.Plan(ctx, l, name)
 		}
 	}
@@ -69,7 +76,7 @@ func PlanDeps(ctx context.Context, cfg policy.Packages, location string, names [
 	for _, l := range p.Collect() {
 		if l.ID == location {
 			u := &inventory.Updater{Exec: p.Exec, Reg: p.Reg, Now: time.Now, MinAge: cfg.MinAge(),
-				Scripts: policy.Matches(cfg.AllowScripts, l.ID)}
+				Scripts: policy.Matches(cfg.AllowScripts, l.ID), Despite: cfg.WritableByOthers(l.ID), Logf: planLog.Printf}
 			return u.PlanDeps(ctx, l, names)
 		}
 	}
@@ -162,7 +169,9 @@ func (c *Client) packageRun(j protocol.Job, scope protocol.Scope) (code protocol
 	defer cancel()
 	u := &inventory.Updater{Exec: p.Exec, Reg: p.Reg, Now: c.Now, MinAge: p.Cfg.MinAge(), Vet: c.vetter(j.ID),
 		Scripts: policy.Matches(p.Cfg.AllowScripts, loc.ID), Sdist: policy.Matches(p.Cfg.AllowSdist, loc.ID),
-		TempDir: p.TempDir, SecurityAge: p.Cfg.MinAgeSecurity(), SecurityFix: j.SecurityFix}
+		TempDir: p.TempDir, SecurityAge: p.Cfg.MinAgeSecurity(), SecurityFix: j.SecurityFix,
+		Despite: p.Cfg.WritableByOthers(loc.ID),
+		Logf:    func(format string, a ...any) { c.Log.Printf("job "+j.ID+": "+format, a...) }}
 	if len(j.SecurityFix) > 0 {
 		c.Log.Printf("job %s: the hub names fixes for the shorter minimum age (%d days): %s", j.ID,
 			p.Cfg.MinAgeDaysSecurity, strings.Join(j.SecurityFix, ", "))

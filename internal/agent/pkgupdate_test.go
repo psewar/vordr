@@ -137,7 +137,12 @@ func TestPackageRunGates(t *testing.T) {
 }
 
 func TestPackageUpdateThroughTheHub(t *testing.T) {
-	inventory.NpmCommand = func() (string, []string, bool) { return "npm", nil, true }
+	// A file where the program would be: an update judges what it starts (ADR-0282).
+	npmFile := filepath.Join(t.TempDir(), "npm")
+	if err := os.WriteFile(npmFile, nil, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	inventory.NpmCommand = func() (string, []string, bool) { return npmFile, nil, true }
 	t.Cleanup(func() { inventory.NpmCommand = inventory.DefaultNpmCommand }) // after the agent has stopped (runAgent)
 	h := startHub(t, 5)
 	osv := osvServer(t)

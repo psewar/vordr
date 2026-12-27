@@ -9,13 +9,34 @@ class FakePackage {
         return @('Lesser', 'Equal', 'Greater')[1 + ([version]$this.InstalledVersion).CompareTo([version]$than)]
     }
 }
+# How the module asks winget which installer an upgrade takes (msix.ps1): options from its factory, then the package's
+# newest version.
+class ManagementDeploymentFactory {
+    static [ManagementDeploymentFactory]$Instance = [ManagementDeploymentFactory]::new()
+    [object] CreateInstallOptions() { return 'options' }
+}
+class FakeVersion {
+    [string]$InstallerType; [string]$NestedInstallerType
+    [object] GetApplicableInstaller([object]$options) {
+        if ($options -ne 'options') { throw 'asked without the options of the factory' }
+        if (-not $this.InstallerType) { throw 'winget gave no answer' }
+        return $this
+    }
+}
 # Its entry in the uninstall list is "<id> <installed>" in lower case, except for a package of the store, which has none.
 function New-Package($id, $installed, $available, $update) {
     $codes = @("$id $installed".ToLowerInvariant())
     if ($id -eq 'Example.Current') { $codes = @() }
+    $installer = switch ($id) {
+        'Example.Msix' { 'Msix', 'Unknown' }
+        'Example.MsixInZip' { 'Zip', 'Msix' }
+        'Example.Error' { '', '' }
+        default { 'Exe', 'Unknown' }
+    }
     [FakePackage]@{ Id = $id; Name = "$id name"; InstalledVersion = $installed; AvailableVersions = @($available, '0.1')
         IsUpdateAvailable = $update; Source = 'winget'
-        CatalogPackageCOM = [pscustomobject]@{ InstalledVersion = [pscustomobject]@{ ProductCodes = $codes } } }
+        CatalogPackageCOM = [pscustomobject]@{ InstalledVersion = [pscustomobject]@{ ProductCodes = $codes }
+            DefaultInstallVersion = [FakeVersion]@{ InstallerType = $installer[0]; NestedInstallerType = $installer[1] } } }
 }
 function Get-Module { [pscustomobject]@{ Version = [version]'1.29.380'; Path = 'fake' } }
 function Import-Module { }
@@ -31,6 +52,8 @@ function Get-WinGetPackage($Id, $MatchOption) {
         New-Package 'Example.Two' '7.0' '7.1' $true          # asked for the id, winget names two packages
         New-Package 'Example.Error' '8.0' '8.1' $true        # asked for the id, winget fails
         New-Package 'Example.Unknown' 'Unknown' '9.0' $true  # winget does not know the installed version
+        New-Package 'Example.Msix' '10.0' '10.1' $true       # the update is an MSIX package
+        New-Package 'Example.MsixInZip' '11.0' '11.1' $true  # the same, packed in an archive
         return
     }
     if ($MatchOption -ne 'Equals') { throw "asked with $MatchOption, an upgrade asks with Equals" }
@@ -41,6 +64,8 @@ function Get-WinGetPackage($Id, $MatchOption) {
         'Example.Behind' { New-Package $Id '6.1' '6.2' $true }
         'Example.Two' { New-Package $Id '7.1' '7.1' $false; New-Package $Id '7.0' '7.1' $true }
         'Example.Unknown' { New-Package $Id 'Unknown' '9.0' $true }
+        'Example.Msix' { New-Package $Id '10.0' '10.1' $true }
+        'Example.MsixInZip' { New-Package $Id '11.0' '11.1' $true }
         default { throw 'winget gave no answer' }
     }
 }

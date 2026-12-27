@@ -28,9 +28,11 @@ func listWinget(ctx context.Context, w *winget.Winget) WingetList {
 		// As LocalSystem the module works only in PowerShell 7 (ADR-0053).
 		return WingetList{State: WingetNeedsPowerShell7}
 	}
-	res := w.Run.Run(ctx, nil, w.PowerShell, winget.ScriptArgs(winget.BesideScript+"\n"+wingetScript)...)
-	return parseWinget(res)
+	return parseWinget(w.Run.Run(ctx, nil, w.PowerShell, winget.ScriptArgs(script())...), w.System)
 }
+
+// script is the script of the inventory with the functions of the winget source it uses.
+func script() string { return winget.BesideScript + "\n" + winget.MSIXScript + "\n" + wingetScript }
 
 // entryName: the name of a key in the uninstall list as winget gives it, "" for anything that is none.
 func entryName(s string) string {
@@ -40,7 +42,8 @@ func entryName(s string) string {
 	return s
 }
 
-func parseWinget(res runner.Result) WingetList {
+// parseWinget reads the answer of the script. service: the agent runs as LocalSystem, which installs no MSIX package.
+func parseWinget(res runner.Result, service bool) WingetList {
 	var answer struct {
 		Status   string `json:"status"`
 		Packages []struct {
@@ -52,6 +55,7 @@ func parseWinget(res runner.Result) WingetList {
 			Entry       string `json:"entry"`
 			Beside      string `json:"beside"`
 			BesideEntry string `json:"beside_entry"`
+			MSIX        bool   `json:"msix"`
 		} `json:"packages"`
 	}
 	lines := strings.Split(strings.TrimSpace(string(res.Stdout)), "\n")
@@ -73,9 +77,13 @@ func parseWinget(res runner.Result) WingetList {
 		if !winget.IDPattern.MatchString(p.ID) || len(p.Name) > MaxTextLen {
 			continue
 		}
+		userOnly := ""
+		if service && p.MSIX {
+			p.Available, userOnly = "", p.Available
+		}
 		out.Packages = append(out.Packages, WingetPackage{ID: p.ID, Name: p.Name, Installed: p.Installed,
 			Available: p.Available, Source: p.Source, Entry: entryName(p.Entry), Beside: p.Beside,
-			BesideEntry: entryName(p.BesideEntry)})
+			BesideEntry: entryName(p.BesideEntry), UserOnly: userOnly})
 	}
 	return out
 }

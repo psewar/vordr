@@ -4,7 +4,6 @@ import (
 	"bufio"
 	"encoding/json"
 	"io"
-	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -246,7 +245,7 @@ func projectHolds(h *holder, dir string) {
 // tomlLockPins: name -> version from the [[package]] tables of uv.lock, poetry.lock and pdm.lock. A name listed with
 // more than one version is left out: which one applies depends on the environment.
 func tomlLockPins(path string) map[string]string {
-	f, err := os.Open(path)
+	f, err := openRegular(path)
 	if err != nil {
 		return nil // no such file in this project
 	}
@@ -304,7 +303,7 @@ func tomlLockPins(path string) map[string]string {
 
 // pipfileLockPins: name -> specifier ("==1.2.3") from Pipfile.lock.
 func pipfileLockPins(path string) map[string]string {
-	raw, err := os.ReadFile(path)
+	raw, err := readRegular(path, maxProjectFile)
 	if err != nil {
 		return nil // no such file in this project
 	}
@@ -331,7 +330,7 @@ func pipfileLockPins(path string) map[string]string {
 
 // requirementsFile: the requirements with a specifier, without options, includes, direct references and markers.
 func requirementsFile(path string) []depSpec {
-	f, err := os.Open(path)
+	f, err := openRegular(path)
 	if err != nil {
 		return nil
 	}

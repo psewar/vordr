@@ -577,7 +577,7 @@ func TestMalformedCommandEndsConnection(t *testing.T) {
 		{RequestID: "", Node: "host-a", Command: "check"},
 		{RequestID: strings.Repeat("r", 65), Node: "host-a", Command: "check"},
 		{RequestID: "r1", Node: "../etc", Command: "check"},
-		{RequestID: "r1", Node: "host-a", Command: "install_app:" + strings.Repeat("x", 80)},
+		{RequestID: "r1", Node: "host-a", Command: "install_app:" + strings.Repeat("x", 512)}, // above the bound of a command
 	} {
 		name := "ha-" + string(rune('a'+i))
 		ha, _ := dialHA(t, h, wire.HAPath, name, newHAKey(t), nil)

@@ -2,7 +2,8 @@
 # What a pin of this account holds does not count (Get-WinGetPackage leaves it out of IsUpdateAvailable, as "winget
 # upgrade" does); the agent's own way to hold a package is install.hold (ADR-0229). $VordrHeld: the ids agent.yaml
 # holds (set by the agent before this script); held_installed says which of them are installed. beside: the newest
-# version, where it is installed beside this older copy (beside.ps1, which the agent puts before this script).
+# version, where it is installed beside this older copy (beside.ps1). msix: the upgrade would come as an MSIX package
+# (msix.ps1). The agent puts both files before this script.
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false
@@ -32,7 +33,7 @@ try {
 $heldInstalled = @($installed | Where-Object { $VordrHeld -contains $_.Id } | ForEach-Object { $_.Id })
 $packages = @($installed | Where-Object { $_.IsUpdateAvailable } | ForEach-Object {
         @{ id = $_.Id; name = $_.Name; installed = "$($_.InstalledVersion)"; available = "$($_.AvailableVersions[0])"
-            source = "$($_.Source)"; beside = "$(Get-VordrBeside $_)" }
+            source = "$($_.Source)"; beside = "$(Get-VordrBeside $_)"; msix = [bool](Get-VordrMsix $_) }
     })
 Out-Vordr @{ status = 'ok'; winget_version = $version; client_version = "$($mod.Version)"; user = [Environment]::UserName
     packages = $packages; held_installed = $heldInstalled }

@@ -17,6 +17,7 @@ from homeassistant.util import dt as dt_util
 import voluptuous as vol
 
 from . import protocol as p
+from .access import require_admin
 from .ai_explain import Explainer
 from .client import Connection, VordrClient
 from .const import (
@@ -47,6 +48,7 @@ from .texts import (
 
 if TYPE_CHECKING:
     from homeassistant.config_entries import ConfigEntry
+    from homeassistant.core import Context
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -367,8 +369,15 @@ class VordrCoordinator(DataUpdateCoordinator[VordrData]):
         """Approved, connected and holding a complete view."""
         return self.data.connection == Connection.APPROVED and self.data.synced
 
-    async def command(self, node: str, command: str) -> str:
-        """Send a command; returns the hub's code (ok or the reason for refusing)."""
+    async def command(self, node: str, command: str, *, by: Context | None) -> str:
+        """Send a command; returns the hub's code (ok or the reason for refusing).
+
+        by: the context of the call that asks for it, so that a signed-in user who is no administrator is refused
+        before anything is sent (ADR-0279); None only where Home Assistant itself lets no one else in. A check is
+        open to every user: it changes nothing on the host (ADR-0202).
+        """
+        if command != "check":
+            await require_admin(self.hass, by)
         result = await self.client.command(node, command)
         return str(result.get("code", ""))
 
@@ -377,9 +386,11 @@ class VordrCoordinator(DataUpdateCoordinator[VordrData]):
         refusing) or one of the client's."""
         return await self.client.hold_release(node, release)
 
-    async def command_outside_window(self, node: str, command: str, reason: str) -> None:
+    async def command_outside_window(self, node: str, command: str, reason: str, *, by: Context | None) -> None:
         """Send an install or reboot command that may run outside the host's window, with the person's reason
-        (ADR-0087). Only where the hub offers it: an older hub would drop the reason, an older agent refuse the job."""
+        (ADR-0087). Only where the hub offers it: an older hub would drop the reason, an older agent refuse the job.
+        by: as for command; none of these is a check."""
+        await require_admin(self.hass, by)
         if not ((self.data.hosts.get(node) or {}).get("capabilities") or {}).get("outside_window"):
             raise HomeAssistantError(
                 translation_domain=DOMAIN,

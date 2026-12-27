@@ -19,7 +19,7 @@ import (
 )
 
 // An instance on its own device gets its volumes, its images and, under the supervisor only, its self-update
-// (ADR-0271..0263); the wiring once left the self-update out.
+// (ADR-0271..0273); the wiring once left the self-update out.
 func TestOnItsDevice(t *testing.T) {
 	dir := t.TempDir()
 	pub, _, _ := ed25519.GenerateKey(rand.Reader)

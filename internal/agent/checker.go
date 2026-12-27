@@ -41,6 +41,9 @@ func SystemInstaller(host facts.Host, in policy.Install) Installer {
 func wingetSource(in policy.Install) *winget.Winget {
 	w := winget.New()
 	w.Held = in.HeldWinget()
+	if in.MSIXInUserSession {
+		w.Sessions = winget.UserSessions
+	}
 	return w
 }
 

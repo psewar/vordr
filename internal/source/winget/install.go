@@ -3,11 +3,13 @@ package winget
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/psewar/vordr/internal/protocol"
+	"github.com/psewar/vordr/internal/runner"
 	"github.com/psewar/vordr/internal/source"
 )
 
@@ -38,7 +40,8 @@ type upgradeEvent struct {
 
 // Install carries out one install run: prechecks, a plan from winget's list for the scope, the upgrades one after the
 // other with winget's status per package, then the verification against a fresh list. Scope security finds nothing:
-// winget does not classify updates. What agent.yaml holds (Held) is in no plan.
+// winget does not classify updates. What agent.yaml holds (Held) is in no plan. Where agent.yaml allows it, the MSIX
+// updates of the signed-in users follow in their sessions (ADR-0276), after everything the service installs itself.
 //
 // ctx bounds the run until the first package is being upgraded. An installer is never stopped half way, so the
 // upgrades themselves only end at installTimeout.
@@ -71,20 +74,50 @@ func (w *Winget) Install(ctx context.Context, req source.InstallRequest, install
 	case code != "":
 		return source.InstallResult{Code: code, Detail: detail(l, res)}
 	}
+	inScope := func(id string) bool {
+		if _, held := w.held(id); held {
+			return false // agent.yaml holds it: no scope takes it (ADR-0229)
+		}
+		return req.Scope.Kind == protocol.ScopeAll || req.Scope.Kind == protocol.ScopePrograms ||
+			(req.Scope.Kind == protocol.ScopeApp && strings.EqualFold(id, req.Package))
+	}
 	var plan []string
+	own := map[string]bool{}
 	for _, p := range l.Packages {
 		if !IDPattern.MatchString(p.ID) || unknownVersion(p.Installed) || p.Beside != "" {
 			continue // nothing an upgrade could name, compare or bring
 		}
-		if _, held := w.held(p.ID); held {
-			continue // agent.yaml holds it: no scope takes it (ADR-0229)
+		if w.System && p.MSIX {
+			continue // Windows refuses to register it for LocalSystem (ADR-0275)
 		}
-		if req.Scope.Kind == protocol.ScopeAll || req.Scope.Kind == protocol.ScopePrograms ||
-			(req.Scope.Kind == protocol.ScopeApp && strings.EqualFold(p.ID, req.Package)) {
+		own[strings.ToLower(p.ID)] = true
+		if inScope(p.ID) {
 			plan = append(plan, p.ID)
 		}
 	}
-	if len(plan) == 0 {
+	steps := []*step{{lines: w.Lines, ids: plan}}
+	if w.mayUseSessions() && req.Scope.Kind != protocol.ScopeSecurity {
+		sessions, _ := w.askSessions(ctx, own)
+		defer closeSessions(sessions)
+		if ctx.Err() != nil {
+			return timedOut
+		}
+		for _, s := range sessions {
+			st := &step{lines: s.Lines, session: &s.Session}
+			for _, p := range s.Packages {
+				if !inScope(p.ID) {
+					continue
+				}
+				st.ids = append(st.ids, p.ID)
+				if !slices.ContainsFunc(plan, func(have string) bool { return strings.EqualFold(have, p.ID) }) {
+					plan = append(plan, p.ID)
+				}
+			}
+			steps = append(steps, st)
+		}
+	}
+	steps = slices.DeleteFunc(steps, func(s *step) bool { return len(s.ids) == 0 })
+	if len(steps) == 0 {
 		say(protocol.PhaseVerifying, 100, "")
 		return source.InstallResult{Code: protocol.CodeOK} // nothing in this scope is pending
 	}
@@ -96,61 +129,70 @@ func (w *Winget) Install(ctx context.Context, req source.InstallRequest, install
 	}
 	result := source.InstallResult{Planned: len(plan), Packages: plan}
 
-	results := map[string]upgradeEvent{}
 	var log strings.Builder
-	started, clientMissing := 0, false
-	onLine := func(line string) {
-		log.WriteString(line + "\n")
-		var ev upgradeEvent
-		if json.Unmarshal([]byte(line), &ev) != nil {
-			return
-		}
-		switch ev.Event {
-		case "start":
-			say(protocol.PhaseInstalling, pctPlan+(pctInstall-pctPlan)*started/len(plan), ev.ID)
-			started++
-		case "result":
-			results[strings.ToLower(ev.ID)] = ev
-		case "client_missing":
-			clientMissing = true
-		}
+	started, total := 0, 0
+	for _, s := range steps {
+		total += len(s.ids)
 	}
 	runCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), installTimeout)
-	up := w.Lines.Lines(runCtx, onLine, w.PowerShell, w.args(withIDs(plan))...)
-	ranOut := runCtx.Err() == context.DeadlineExceeded
-	cancel()
-	if len(up.Stderr) > 0 {
-		log.WriteString(string(up.Stderr))
-	}
-	result.Log = []byte(log.String())
-	switch {
-	case clientMissing:
-		result.Code, result.Detail = protocol.CodeFailedPackageManager, detail(listed{Status: "client_missing", User: l.User}, up)
-		return result
-	case ranOut && len(results) < len(plan):
-		result.Code, result.Detail = protocol.CodeTimeout, "install timeout reached while upgrading"
-		return result
-	case !up.Ran():
-		result.Code, result.Detail = protocol.CodeFailedPackageManager, up.Err.Error()
-		return result
-	}
-
+	defer cancel()
 	reboot := false
 	var failures []string
 	upgraded := 0
-	for _, id := range plan {
-		ev, ok := results[strings.ToLower(id)]
-		if !ok {
-			failures = append(failures, id+": no result")
-			result.Code = first(result.Code, protocol.CodeFailedPackageManager)
-			continue
+	for _, s := range steps {
+		s.results = map[string]upgradeEvent{}
+		clientMissing := false
+		onLine := func(line string) {
+			log.WriteString(line + "\n")
+			var ev upgradeEvent
+			if json.Unmarshal([]byte(line), &ev) != nil {
+				return
+			}
+			switch ev.Event {
+			case "start":
+				if s.has(ev.ID) && started < total {
+					say(protocol.PhaseInstalling, pctPlan+(pctInstall-pctPlan)*started/total, ev.ID)
+					started++
+				}
+			case "result":
+				s.results[strings.ToLower(ev.ID)] = ev
+			case "client_missing":
+				clientMissing = true
+			}
 		}
-		reboot = reboot || ev.RebootRequired
-		if c := statusCode(ev); c != protocol.CodeOK {
-			result.Code = first(result.Code, c)
-			failures = append(failures, describe(ev))
-		} else if ev.Status == "Ok" { // NoApplicableUpgrade changed nothing
-			upgraded++
+		up := s.lines.Lines(runCtx, onLine, w.PowerShell, w.args(withIDs(s.ids))...)
+		if len(up.Stderr) > 0 {
+			log.WriteString(string(up.Stderr))
+		}
+		result.Log = []byte(log.String())
+		missing := slices.ContainsFunc(s.ids, func(id string) bool { return !s.answered(id) })
+		switch {
+		case clientMissing && s.session == nil:
+			result.Code, result.Detail = protocol.CodeFailedPackageManager, detail(listed{Status: "client_missing", User: l.User}, up)
+			return result
+		case runCtx.Err() != nil && missing:
+			result.Code, result.Detail = protocol.CodeTimeout, "install timeout reached while upgrading"
+			return result
+		case !up.Ran() && s.session == nil:
+			result.Code, result.Detail = protocol.CodeFailedPackageManager, up.Err.Error()
+			return result
+		}
+		// A session that broke off, e.g. because the user signed out, leaves its packages without a result.
+		for _, id := range s.ids {
+			if !s.answered(id) {
+				failures = append(failures, id+": no result"+s.where())
+				result.Code = first(result.Code, protocol.CodeFailedPackageManager)
+				continue
+			}
+			ev := s.results[strings.ToLower(id)]
+			// What the user's process says about a reboot counts for nothing: Windows' own signs do (Pending).
+			reboot = reboot || ev.RebootRequired && s.session == nil
+			if c := statusCode(ev); c != protocol.CodeOK {
+				result.Code = first(result.Code, c)
+				failures = append(failures, describe(ev)+s.where())
+			} else if ev.Status == "Ok" { // NoApplicableUpgrade changed nothing
+				upgraded++
+			}
 		}
 	}
 	// A precheck code says "nothing changed". Once other packages of the run went through, one package that could not
@@ -165,25 +207,34 @@ func (w *Winget) Install(ctx context.Context, req source.InstallRequest, install
 
 	say(protocol.PhaseVerifying, pctInstall, "")
 	vctx, vcancel := context.WithTimeout(context.WithoutCancel(ctx), verifyTimeout)
-	after, vres, code := w.list(vctx)
-	vcancel()
-	if code != "" {
-		result.Code, result.Detail = protocol.CodeFailedVerification, "verification: "+detail(after, vres)
-		return result
-	}
+	defer vcancel()
 	var still []string
-	for _, p := range after.Packages {
-		if p.Beside != "" {
-			continue // the newest version is there; its installer left the older copy in place (ADR-0235)
+	for _, s := range steps {
+		var after listed
+		if s.session != nil {
+			var ok bool
+			if after, ok = w.listIn(vctx, *s.session); !ok {
+				result.Code, result.Detail = protocol.CodeFailedVerification, "verification: no answer"+s.where()
+				return result
+			}
+		} else {
+			var vres runner.Result
+			if after, vres, code = w.list(vctx); code != "" {
+				result.Code, result.Detail = protocol.CodeFailedVerification, "verification: "+detail(after, vres)
+				return result
+			}
 		}
-		for _, id := range plan {
-			if strings.EqualFold(p.ID, id) {
-				still = append(still, p.ID+" "+p.Installed+" -> "+p.Available)
+		for _, p := range after.Packages {
+			if p.Beside != "" {
+				continue // the newest version is there; its installer left the older copy in place (ADR-0235)
+			}
+			if s.has(p.ID) {
+				still = append(still, clip(p.ID+" "+p.Installed+" -> "+p.Available)+s.where())
 			}
 		}
 	}
 	if len(still) > 0 {
-		result.Code, result.Detail = protocol.CodeFailedVerification, "still pending after the run: "+strings.Join(still, ", ")
+		result.Code, result.Detail = protocol.CodeFailedVerification, clip("still pending after the run: "+strings.Join(still, ", "))
 		return result
 	}
 	say(protocol.PhaseVerifying, 100, "")
@@ -192,6 +243,28 @@ func (w *Winget) Install(ctx context.Context, req source.InstallRequest, install
 		result.Code = protocol.CodeOKRebootRequired
 	}
 	return result
+}
+
+// step is one call of the upgrade script: the service's own (session nil) or the one in a user's session.
+type step struct {
+	lines   LineRunner
+	session *Session
+	ids     []string
+	results map[string]upgradeEvent
+}
+
+func (s *step) has(id string) bool {
+	return slices.ContainsFunc(s.ids, func(have string) bool { return strings.EqualFold(have, id) })
+}
+
+func (s *step) answered(id string) bool { _, ok := s.results[strings.ToLower(id)]; return ok }
+
+// where ends a line about a package of a user's session. It names no user.
+func (s *step) where() string {
+	if s.session == nil {
+		return ""
+	}
+	return " (in the user's session)"
 }
 
 // RebootRequired: what Windows records about a pending reboot.

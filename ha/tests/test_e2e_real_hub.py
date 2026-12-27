@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+import re
 import socket
 import subprocess
 import tempfile
@@ -340,7 +341,9 @@ async def test_real_hub_and_agent(hass: HomeAssistant, stack: Stack) -> None:
     assert upd.attributes["installed_version"]  # the OS of this machine, as the agent reported it
     # The hub sends counts and limits, the integration words them (HA's test language: en).
     latest = upd.attributes["latest_version"]
-    assert latest == upd.attributes["installed_version"] or latest.endswith(" security)"), latest
+    # Where the button would take something, the hub's id follows the counts (ADR-0274).
+    worded = re.fullmatch(r"\d+ pending \(\d+ security\)( · [0-9a-f]{8})?", latest)
+    assert latest == upd.attributes["installed_version"] or worded, latest
     assert entry.runtime_data.data.hub["limits"] == {
         "offline_after_minutes": 10,
         "stale_after_days": 7,

@@ -16,8 +16,7 @@ import (
 
 // ADR-0128: every npm call of an update and a dependency refresh lets npm 12 fetch registry tarballs.
 func TestNpmCallsAllowRegistryTarballs(t *testing.T) {
-	NpmCommand = func() (string, []string, bool) { return "npm", nil, true }
-	defer func() { NpmCommand = npmCommand }()
+	fakeNpm(t)
 	loc, nm := npmGlobal(t)
 	pm := &fakePM{t: t, nm: nm, plan: map[string]string{"@example/nodes": "5.0.1"}, install: true}
 	if res := newUpdater(t, pm, vetAll(nil)).Update(context.Background(), loc, "", func() error { return nil }); res.Code != protocol.CodeOK {
@@ -47,8 +46,7 @@ func TestNpmCallsAllowRegistryTarballs(t *testing.T) {
 // and before anything is installed. Registry tarballs, bundled entries (no "resolved") and what is installed already
 // pass.
 func TestNpmPlanFromAnotherHostIsRefused(t *testing.T) {
-	NpmCommand = func() (string, []string, bool) { return "npm", nil, true }
-	defer func() { NpmCommand = npmCommand }()
+	fakeNpm(t)
 	plan := map[string]string{"@example/nodes": "5.0.1", "debug": "4.4.3", "chalk": "5.6.0"}
 	for _, c := range []struct {
 		name     string
@@ -129,8 +127,7 @@ func (o originPM) Run(ctx context.Context, c Command) runner.Result {
 
 // The same for a dependency refresh: a refreshed dependency from another host stops it before anything changes.
 func TestRefreshDepsFromAnotherHostIsRefused(t *testing.T) {
-	NpmCommand = func() (string, []string, bool) { return "npm", nil, true }
-	defer func() { NpmCommand = npmCommand }()
+	fakeNpm(t)
 	loc, pm := depsFolder(t)
 	o := originPM{pm, map[string]string{"pkg-a": "https://cdn.example.org/pkg-a-2.0.8.tgz"}}
 	journal := 0

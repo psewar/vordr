@@ -245,7 +245,8 @@ version than the scan reported (`installed_newer`, ahead of every other remedy o
 fixes what is updated already, ADR-0253); the newest version is installed beside this older copy, which
 only its own uninstall removes (`newest_beside`,
 [ADR-0235](../docs/adr/0235-an-older-copy-beside-the-newest-version-is-no-pending-update.md)); 7.2 says when the agent
-can do that. Without winget's answer (`winget.state`), a `winget-upgrade` cannot be named and becomes `manual`.
+can do that; the update is an MSIX package, which the service cannot install and a signed-in user can (`msix_user_only`,
+[ADR-0275](../docs/adr/0275-the-windows-service-leaves-msix-packages-to-the-user.md)). Without winget's answer (`winget.state`), a `winget-upgrade` cannot be named and becomes `manual`.
 
 ## 6. Findings through the hub
 

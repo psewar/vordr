@@ -3,7 +3,9 @@ package inventory
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
 	"net/url"
 	"os"
 	"os/exec"
@@ -52,6 +54,12 @@ type Updater struct {
 	// their target at SecurityAge (min_age_days_security); every other entry of the plan keeps MinAge.
 	SecurityAge time.Duration
 	SecurityFix []string
+	// Despite: the reason agent.yaml gives for updating this location although an account other than the one the
+	// update runs as can change what it starts (packages.update_writable_by_others, ADR-0282). Empty: such a location
+	// is refused.
+	Despite string
+	// Logf: where the updater says that it runs under Despite, and what it found. nil: nowhere.
+	Logf func(format string, a ...any)
 }
 
 // shortAges: for each package the hub named as a fix, by normalized name, the versions that may be younger than
@@ -229,6 +237,9 @@ func twoParts(first UpdateResult, second func() UpdateResult) UpdateResult {
 // updateTargets plans, vets, installs and verifies targets in loc; short as for checkAges.
 func (u *Updater) updateTargets(ctx context.Context, loc Location, targets []target, short shortAges,
 	before func() error, now time.Time) UpdateResult {
+	if res := u.soleWriter(ctx, loc); res.Code != "" { // before the plan: the plan already starts the interpreter
+		return res
+	}
 	tmp, err := os.MkdirTemp(u.TempDir, "vordr-plan-")
 	if err != nil {
 		return refused(protocol.CodePrecheckDiskSpace, "%v", err)
@@ -384,11 +395,14 @@ type pipPlanner struct {
 	known map[string]bool
 }
 
-func (p *pipPlanner) python() string {
+func (p *pipPlanner) python() string { return pythonOf(p.loc.Path) }
+
+// pythonOf: the interpreter of a virtual environment, which an update of it starts.
+func pythonOf(venv string) string {
 	if runtime.GOOS == "windows" {
-		return filepath.Join(p.loc.Path, "Scripts", "python.exe")
+		return filepath.Join(venv, "Scripts", "python.exe")
 	}
-	return filepath.Join(p.loc.Path, "bin", "python")
+	return filepath.Join(venv, "bin", "python")
 }
 
 func (p *pipPlanner) run(ctx context.Context, args ...string) runner.Result {
@@ -406,6 +420,9 @@ func (p *pipPlanner) common() []string {
 	return args
 }
 
+// maxPipReport bounds the report of pip's dry run, which carries the metadata of every package of the plan.
+const maxPipReport = 64 << 20
+
 func (p *pipPlanner) plan(ctx context.Context, targets []target) ([]protocol.VetPackage, UpdateResult) {
 	if _, err := os.Stat(p.python()); err != nil {
 		return nil, refused(protocol.CodeRejectedUnsupported, "no interpreter in %s", p.loc.Path)
@@ -421,9 +438,9 @@ func (p *pipPlanner) plan(ctx context.Context, targets []target) ([]protocol.Vet
 		return nil, refused(protocol.CodeFailedPackageManager, "pip could not resolve the update (nothing changed): %s %v",
 			tail(r.Stderr), r.Err)
 	}
-	raw, err := os.ReadFile(report)
+	raw, err := readRegular(report, maxPipReport)
 	if err != nil {
-		return nil, refused(protocol.CodeFailedPackageManager, "pip wrote no report: %v", err)
+		return nil, refused(protocol.CodeFailedPackageManager, "pip wrote no report the agent reads: %v", err)
 	}
 	var rep struct {
 		Install []struct {
@@ -631,7 +648,7 @@ type lockFile struct {
 // from anywhere but registry - another host, git, a file (ADR-0128). An entry without "resolved" came bundled in its
 // parent's tarball, which the registry served. ok is false when the lock file is unreadable.
 func fromElsewhere(path, registry string, plan []protocol.VetPackage) ([]string, bool) {
-	raw, err := os.ReadFile(path)
+	raw, err := readRegular(path, maxProjectFile)
 	if err != nil {
 		return nil, false
 	}
@@ -697,7 +714,7 @@ func (n *npmPlanner) checkOrigins(plan []protocol.VetPackage) UpdateResult {
 
 // entries: name and version of every installed package a lock file lists, by path.
 func entries(path string) (map[string]protocol.VetPackage, bool) {
-	raw, err := os.ReadFile(path)
+	raw, err := readRegular(path, maxProjectFile)
 	if err != nil {
 		return nil, false
 	}
@@ -740,9 +757,12 @@ func (n *npmPlanner) plan(ctx context.Context, targets []target) ([]protocol.Vet
 		before = installedEntries(n.loc)
 	} else {
 		for _, f := range []string{"package.json", "package-lock.json"} {
-			raw, err := os.ReadFile(filepath.Join(n.loc.Path, f))
-			if err != nil {
+			raw, err := readRegular(filepath.Join(n.loc.Path, f), maxProjectFile)
+			if errors.Is(err, fs.ErrNotExist) { // asked of the file system itself: a look before it would race
 				continue // a folder without a lock file: then everything resolved counts as planned
+			}
+			if err != nil {
+				return nil, refused(protocol.CodeFailedPackageManager, "%s: %v", f, err)
 			}
 			if err := os.WriteFile(filepath.Join(n.tmp, f), raw, 0o644); err != nil {
 				return nil, refused(protocol.CodePrecheckDiskSpace, "%v", err)
@@ -829,8 +849,10 @@ func newEntries(before, after map[string]protocol.VetPackage) ([]protocol.VetPac
 }
 
 // globalPrefix: npm's --prefix for a global node_modules (Linux <prefix>/lib/node_modules, Windows <prefix>\node_modules).
-func (n *npmPlanner) globalPrefix() string {
-	dir := filepath.Dir(n.loc.Path)
+func (n *npmPlanner) globalPrefix() string { return globalPrefixOf(n.loc.Path) }
+
+func globalPrefixOf(nodeModules string) string {
+	dir := filepath.Dir(nodeModules)
 	if filepath.Base(dir) == "lib" {
 		return filepath.Dir(dir)
 	}
@@ -971,6 +993,9 @@ func (u *Updater) refresh(ctx context.Context, loc Location, names []string, fla
 // age.
 func (u *Updater) refreshNames(ctx context.Context, loc Location, names []string, fixes bool,
 	flagged map[[2]string]bool, before func() error) UpdateResult {
+	if res := u.soleWriter(ctx, loc); res.Code != "" { // before npm is started for the location (ADR-0282)
+		return res
+	}
 	tmp, err := os.MkdirTemp(u.TempDir, "vordr-plan-")
 	if err != nil {
 		return refused(protocol.CodePrecheckDiskSpace, "%v", err)
@@ -1061,7 +1086,7 @@ type depsPlan struct {
 
 func (n *npmPlanner) planDeps(ctx context.Context, names []string) (depsPlan, UpdateResult) {
 	for _, f := range []string{"package.json", "package-lock.json"} {
-		raw, err := os.ReadFile(filepath.Join(n.loc.Path, f))
+		raw, err := readRegular(filepath.Join(n.loc.Path, f), maxProjectFile)
 		if err != nil {
 			return depsPlan{}, refused(protocol.CodeFailedPackageManager, "%s: %v", f, err)
 		}
@@ -1133,7 +1158,7 @@ func versionsOf(entries map[string]protocol.VetPackage, name string) []string {
 
 // lockDependents: per package name, the installed packages whose dependencies in the lock file name it.
 func lockDependents(path string) map[string][]string {
-	raw, err := os.ReadFile(path)
+	raw, err := readRegular(path, maxProjectFile)
 	if err != nil {
 		return nil
 	}

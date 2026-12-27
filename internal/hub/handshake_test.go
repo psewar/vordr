@@ -175,7 +175,7 @@ func TestOldConnectionEndingAfterTheHelloIsNoInterruption(t *testing.T) {
 	close(ch) // only now drop(old) closes its waiters
 	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(time.Millisecond) {
 		f.srv.mu.Lock()
-		listening := f.srv.successors["j1"] != nil
+		listening := f.srv.successors[successor{"h", "j1"}] != nil
 		f.srv.mu.Unlock()
 		if listening {
 			break

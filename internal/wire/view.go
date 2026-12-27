@@ -11,6 +11,11 @@ import (
 	"github.com/psewar/vordr/internal/secinv"
 )
 
+// MaxHostView bounds one host's view in bytes of JSON, far above what a host's view holds (ADR-0278): one host takes at
+// most a sixteenth of a snapshot, which holds every host's view in one message of at most MaxMessage. Above it the hub
+// sends who the host is and the problem view_too_large instead.
+const MaxHostView = MaxMessage / 16
+
 // HostView is the transport-neutral state of one approved host, as the hub sends it to Home Assistant
 // (design/ha-integration.md, section 5). Whatever the hub does not know is nil - never a guess.
 type HostView struct {
@@ -46,6 +51,9 @@ type HostView struct {
 	// Installable: the pending updates the install button would take under the host's policy (ADR-0106); nil exactly
 	// when Pending is. Home Assistant shows the system entity as an update only when it is above zero.
 	Installable *int `json:"installable"`
+	// InstallableID names the set behind Installable (ADR-0274): another one as soon as a package joins, leaves or
+	// moves to another version. Empty when the button takes nothing, or the report names no packages.
+	InstallableID string `json:"installable_id,omitempty"`
 	// NextInstall: while the agent's minimum interval since its last run that changed packages still runs, when it
 	// takes an install of the system packages or an app again (ADR-0110); nil when now, or when the hub cannot tell.
 	NextInstall *time.Time `json:"next_install,omitempty"`
@@ -290,6 +298,9 @@ type ContainersView struct {
 	// Installable: of those, the images whose rebuild the install button would take - a rebuild old enough, and a
 	// service the host lets Home Assistant update (ADR-0119). nil like Ready.
 	Installable *int `json:"installable,omitempty"`
+	// InstallableID names those rebuilds (ADR-0274): another one as soon as the button would take another set or
+	// another build of the same tag. Empty when it takes nothing.
+	InstallableID string `json:"installable_id,omitempty"`
 	// ComparedAt: when the agent last compared the images; MinAgeDays: its policy's minimum age of a candidate.
 	ComparedAt *time.Time `json:"compared_at,omitempty"`
 	MinAgeDays int        `json:"min_age_days,omitempty"`
@@ -441,6 +452,9 @@ type LocationView struct {
 	Vulnerable int    `json:"vulnerable,omitempty"`
 	Malicious  int    `json:"malicious,omitempty"`
 	Outdated   int    `json:"outdated,omitempty"`
+	// InstallableID names the packages an update of the location would take now, each with its version (ADR-0274):
+	// another one as soon as that set changes. Empty when it takes nothing.
+	InstallableID string `json:"installable_id,omitempty"`
 	// OutdatedFailed: direct packages whose registry did not answer in the last outdated run; NotInRegistry: those
 	// the registry does not have (from a file, a git URL, a private index) - nothing to compare against.
 	OutdatedFailed int `json:"outdated_failed,omitempty"`

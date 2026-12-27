@@ -150,6 +150,9 @@ func (s *Server) HostView(e Entry, now time.Time) wire.HostView {
 			// What install.mode upgrade leaves, an install of scope all does not take (ADR-0127).
 			installable := installableCount(v.Capabilities, pending-keptBack, security, programsPending(rep.Sources))
 			v.Pending, v.Security, v.Installable = &pending, &security, &installable
+			if installable > 0 {
+				v.InstallableID = installableID(systemTargets(v.Capabilities, rep.Sources))
+			}
 			if keptBack > 0 {
 				v.KeptBack, v.KeptBackWhy = &keptBack, keptBackWhy(rep.Sources)
 			}

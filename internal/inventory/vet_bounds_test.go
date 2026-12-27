@@ -39,8 +39,7 @@ func TestAVersionWithAControlCharacterStaysOnTheHost(t *testing.T) {
 // has white space around it (the reading of versions trims it), a control character, or more than the hub takes stop
 // the update with the agent's own code before the hub is asked.
 func TestAPlannedEntryTheHubWouldRefuseIsNoPackage(t *testing.T) {
-	NpmCommand = func() (string, []string, bool) { return "npm", nil, true }
-	defer func() { NpmCommand = npmCommand }()
+	fakeNpm(t)
 	long := "5.0.1-" + strings.Repeat("a", protocol.MaxVetEntryLen)
 	for name, c := range map[string]struct {
 		eco     versions.Ecosystem

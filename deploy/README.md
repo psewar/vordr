@@ -134,8 +134,13 @@ In a PowerShell **as Administrator**:
 .\vordr-agent-windows-amd64.exe install-service --config .\agent.yaml
 ```
 
-`install-service` first checks `agent.yaml`, the hub and its key (as `install-agent.sh` does) and an `agent.yaml` that
-is already installed; until then it changes nothing. After that it does everything else in one step:
+`install-service` first checks `agent.yaml`, the folders the service reads, the hub and its key (as `install-agent.sh`
+does) and an `agent.yaml` that is already installed; until then it changes nothing. A folder that is already there
+(`%ProgramData%\vordr`, `state_dir`, `%ProgramFiles%\Vordr`) it takes over only if it belongs to SYSTEM or the
+administrators and no other account may change it, anything in it or a folder above it. Otherwise it refuses with
+`folder_not_safe` and names what it found: move that folder away and run `install-service` again, it creates the
+folder itself; a file you moved in yourself goes back as a copy. Rights added by hand in `%ProgramData%\vordr` and
+`state_dir` are removed at every `install-service`. After that it does everything else in one step:
 binary to `%ProgramFiles%\Vordr`, `agent.yaml` to `%ProgramData%\vordr` (SYSTEM and Administrators only),
 PowerShell 7 and the PowerShell module `Microsoft.WinGet.Client` for all users, service `vordr-agent` under
 LocalSystem. The service needs PowerShell 7 because the module runs as LocalSystem only there; the Store version in
@@ -166,6 +171,14 @@ Home Assistant with the reason. `vordr-agent check` names an entry that matches 
 `winget_hold_not_installed`. `winget pin add` in your own shell does not do this: winget keeps pins per account, and the
 service runs under LocalSystem. Such a pin still makes sense for your own `winget upgrade`, which does not know
 `agent.yaml`.
+
+Store packages (ADR-0275): Windows lets no service install an MSIX package, the format of the Microsoft Store. The agent
+leaves such updates out and names them in the fact `winget_msix_not_by_service` (`vordr-agent check`). The store updates
+them for each user, or `winget upgrade` in the user's own shell.
+
+With `install.msix_in_user_session: true` in `agent.yaml` the service updates them itself, in the session of whoever is
+signed in and with that user's rights (ADR-0276). While nobody is signed in, they wait. An open app may be closed by its
+update. The fact `winget_user_session` says whether somebody was signed in and winget answered there.
 
 Windows Update (ADR-0086): the agent also reports the software updates from Windows Update, without drivers, feature
 updates, definition updates (Defender fetches those itself) and optional updates; security updates count as on Linux.

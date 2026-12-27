@@ -5,7 +5,10 @@ package winget
 import (
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"syscall"
+	"unsafe"
 
 	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/registry"
@@ -38,6 +41,44 @@ func PowerShell7() string {
 		return ""
 	}
 	return filepath.Join(pf, "PowerShell", "7", "pwsh.exe")
+}
+
+// UserSessions: the users signed in at the screen or over Remote Desktop, each with a runner that starts a command in
+// that session with the user's token (ADR-0276). The token is the ordinary one, for an administrator too where user
+// account control is on. Only LocalSystem gets it. A session that ends in between simply gives none.
+func UserSessions() []Session {
+	var first *windows.WTS_SESSION_INFO
+	var n uint32
+	if windows.WTSEnumerateSessions(0, 0, 1, &first, &n) != nil {
+		return nil
+	}
+	defer windows.WTSFreeMemory(uintptr(unsafe.Pointer(first)))
+	var out []Session
+	for _, s := range unsafe.Slice(first, n) {
+		if s.SessionID == 0 || s.State != windows.WTSActive {
+			continue // session 0 is the services' own
+		}
+		var token windows.Token
+		if windows.WTSQueryUserToken(s.SessionID, &token) != nil {
+			continue // nobody has signed in there yet
+		}
+		env, err := token.Environ(false)
+		if err != nil {
+			_ = token.Close()
+			continue
+		}
+		out = append(out, Session{Lines: sessionLines{prepare: inUserSession(token, env)}, Close: func() { _ = token.Close() }})
+	}
+	return out
+}
+
+// inUserSession: the user's token and environment, no window, and a working folder every user can read.
+func inUserSession(token windows.Token, env []string) func(*exec.Cmd) {
+	return func(cmd *exec.Cmd) {
+		cmd.Env = env
+		cmd.Dir = os.Getenv("SystemRoot")
+		cmd.SysProcAttr = &syscall.SysProcAttr{Token: syscall.Token(token), HideWindow: true, CreationFlags: windows.CREATE_NO_WINDOW}
+	}
 }
 
 // elevated: an administrator's elevated token or LocalSystem, the account the service runs as.

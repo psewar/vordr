@@ -9,7 +9,6 @@ import (
 	"testing"
 
 	"github.com/psewar/vordr/internal/runner"
-	"github.com/psewar/vordr/internal/source/winget"
 	"github.com/psewar/vordr/internal/source/winget/wingettest"
 )
 
@@ -218,7 +217,7 @@ func TestWingetAnswer(t *testing.T) {
 		{runner.Result{Err: errors.New("no PowerShell")}, WingetFailed, 0},
 	}
 	for i, c := range cases {
-		got := parseWinget(c.res)
+		got := parseWinget(c.res, false)
 		if got.State != c.state || len(got.Packages) != c.n {
 			t.Errorf("case %d: %+v", i, got)
 		}
@@ -231,7 +230,7 @@ func TestWingetAnswer(t *testing.T) {
 // The script of the inventory names no update for an older copy with the newest version beside it, and says which
 // version that is (ADR-0235); what winget gives no single answer for keeps its update.
 func TestTheWingetScriptFindsOlderCopies(t *testing.T) {
-	got := parseWinget(wingettest.Answer(t, winget.BesideScript+"\n"+wingetScript))
+	got := parseWinget(wingettest.Answer(t, script()), false)
 	type version struct{ available, beside, besideEntry string }
 	seen := map[string]version{}
 	for _, p := range got.Packages {
@@ -247,9 +246,29 @@ func TestTheWingetScriptFindsOlderCopies(t *testing.T) {
 	want := map[string]version{"Example.Single 1.0": {"2.0", "", ""}, "Example.Current 3.0": {"", "", ""},
 		"Example.Copies 4.1.0": {"", "4.1.1", "example.copies 4.1.1"}, "Example.Copies 4.1.1": {"", "", ""},
 		"Example.Ahead 5.0": {"", "5.2", "example.ahead 5.2"}, "Example.Behind 6.0": {"6.2", "", ""},
-		"Example.Two 7.0": {"7.1", "", ""}, "Example.Error 8.0": {"8.1", "", ""}, "Example.Unknown Unknown": {"9.0", "", ""}}
+		"Example.Two 7.0": {"7.1", "", ""}, "Example.Error 8.0": {"8.1", "", ""}, "Example.Unknown Unknown": {"9.0", "", ""},
+		"Example.Msix 10.0": {"10.1", "", ""}, "Example.MsixInZip 11.0": {"11.1", "", ""}}
 	if got.State != WingetOK || !maps.Equal(seen, want) {
 		t.Errorf("%s: %v, want %v", got.State, seen, want)
+	}
+}
+
+// As the service the inventory has no update for what would come as an MSIX package, and says which version a user could
+// install (ADR-0275). Everything else keeps its update.
+func TestTheServiceHasNoUpdateForMSIXPackages(t *testing.T) {
+	answer := wingettest.Answer(t, script())
+	asUser := parseWinget(answer, false)
+	for i, p := range parseWinget(answer, true).Packages {
+		want := asUser.Packages[i]
+		if want.UserOnly != "" {
+			t.Errorf("as a user: %+v", want)
+		}
+		if p.ID == "Example.Msix" || p.ID == "Example.MsixInZip" {
+			want.Available, want.UserOnly = "", want.Available
+		}
+		if p != want {
+			t.Errorf("as the service: %+v, want %+v", p, want)
+		}
 	}
 }
 

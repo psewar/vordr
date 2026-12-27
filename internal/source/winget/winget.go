@@ -31,6 +31,9 @@ var (
 	// BesideScript defines Get-VordrBeside and Get-VordrNewest, for every script that says what winget would upgrade (ADR-0235).
 	//go:embed beside.ps1
 	BesideScript string
+	// MSIXScript defines Get-VordrMsix, for the same scripts (ADR-0275).
+	//go:embed msix.ps1
+	MSIXScript string
 )
 
 // IDPattern: what a winget package id looks like ("jqlang.jq", "OpenJS.NodeJS.LTS"). agent.yaml checks app
@@ -47,6 +50,9 @@ const (
 	// FactHoldNotInstalled names the ids of install.hold that match no installed package winget knows: a mistyped id, or
 	// a package that is gone. Such an entry holds nothing.
 	FactHoldNotInstalled = "winget_hold_not_installed"
+
+	// FactMSIXNotByService names the packages with an update that only a signed-in user can install (ADR-0275).
+	FactMSIXNotByService = "winget_msix_not_by_service"
 
 	ContextElevated = "elevated" // fact install_context: installers may change the machine
 	ContextUser     = "user"     // not elevated: only packages agent.yaml names one by one (no UAC prompt to answer)
@@ -73,6 +79,9 @@ type Winget struct {
 	// Held: the packages agent.yaml holds (install.hold, ADR-0229), by id in lower case, each with the reason. A check
 	// reports them as kept back, an install never names them.
 	Held map[string]string
+	// Sessions gives the signed-in users in whose sessions the service may update MSIX packages (ADR-0276); nil where
+	// agent.yaml does not allow it.
+	Sessions func() []Session
 }
 
 // New returns the source for this host; on other systems it finds no PowerShell and is absent.
@@ -108,6 +117,8 @@ type listed struct {
 		Source    string `json:"source"`
 		// Beside: the newest version, where it is installed beside this older copy; an upgrade then has nothing to do.
 		Beside string `json:"beside"`
+		// MSIX: the upgrade would come as an MSIX package.
+		MSIX bool `json:"msix"`
 	} `json:"packages"`
 	// HeldInstalled: of the held ids the script was given, the ones winget finds installed, with an update or without.
 	HeldInstalled []string `json:"held_installed"`
@@ -116,7 +127,7 @@ type listed struct {
 // list asks winget for the packages it would upgrade. code is empty when the answer is usable.
 func (w *Winget) list(ctx context.Context) (listed, runner.Result, protocol.Code) {
 	var l listed
-	res := w.Run.Run(ctx, nil, w.PowerShell, w.args(withHeld(slices.Sorted(maps.Keys(w.Held))))...)
+	res := w.Run.Run(ctx, nil, w.PowerShell, w.args(withHeld(w.heldIDs()))...)
 	switch {
 	case !res.Ran() || res.ExitCode != 0:
 		return l, res, protocol.CodeFailedPackageManager
@@ -151,7 +162,8 @@ func (w *Winget) Check(ctx context.Context) source.Report {
 	}
 	rep.Facts["winget_version"] = l.WingetVersion
 	rep.Facts["winget_client"] = l.ClientVersion
-	var unknown []string
+	var unknown, msix []string
+	own := map[string]bool{}
 	for _, p := range l.Packages {
 		if !IDPattern.MatchString(p.ID) {
 			continue // nothing the agent could name in an install run
@@ -164,24 +176,30 @@ func (w *Winget) Check(ctx context.Context) source.Report {
 			rep.OlderBeside = append(rep.OlderBeside, source.OlderVersion{Name: p.ID, Version: p.Installed, Newest: p.Beside})
 			continue
 		}
-		pkg := source.Package{Name: p.ID, From: p.Installed, To: p.Available, Major: source.MajorJump(p.Installed, p.Available)}
-		if p.Source != "" {
-			pkg.Origins = []string{p.Source}
+		if w.System && p.MSIX {
+			msix = append(msix, p.ID)
+			continue
 		}
-		if why, held := w.held(p.ID); held {
-			pkg.KeptBack, pkg.Hold = true, why
-			rep.KeptBack++
-		}
-		rep.Packages = append(rep.Packages, pkg)
+		own[strings.ToLower(p.ID)] = true
+		w.addPackage(&rep, p.ID, p.Installed, p.Available, p.Source)
+	}
+	heldInstalled := l.HeldInstalled
+	if w.mayUseSessions() {
+		var held []string
+		msix, held = w.addSessions(ctx, &rep, own, msix)
+		heldInstalled = append(heldInstalled, held...)
 	}
 	if rep.KeptBack > 0 {
 		rep.KeptBackWhy = protocol.KeptBackHeld // winget holds nothing back itself (ADR-0207)
 	}
-	if ids := w.heldNotInstalled(l.HeldInstalled); len(ids) > 0 {
+	if ids := w.heldNotInstalled(heldInstalled); len(ids) > 0 {
 		rep.Facts[FactHoldNotInstalled] = strings.Join(ids, ", ")
 	}
 	if len(unknown) > 0 {
 		rep.Facts["winget_unknown_version"] = strings.Join(unknown, ", ")
+	}
+	if len(msix) > 0 {
+		rep.Facts[FactMSIXNotByService] = strings.Join(msix, ", ")
 	}
 	rep.Pending = len(rep.Packages)
 	rep.State = protocol.SourceUpToDate
@@ -190,6 +208,22 @@ func (w *Winget) Check(ctx context.Context) source.Report {
 	}
 	return rep
 }
+
+// addPackage puts one pending update into the report, kept back where agent.yaml holds it.
+func (w *Winget) addPackage(rep *source.Report, id, installed, available, from string) {
+	pkg := source.Package{Name: id, From: installed, To: available, Major: source.MajorJump(installed, available)}
+	if from != "" {
+		pkg.Origins = []string{from}
+	}
+	if why, held := w.held(id); held {
+		pkg.KeptBack, pkg.Hold = true, why
+		rep.KeptBack++
+	}
+	rep.Packages = append(rep.Packages, pkg)
+}
+
+// heldIDs: the ids agent.yaml holds, sorted.
+func (w *Winget) heldIDs() []string { return slices.Sorted(maps.Keys(w.Held)) }
 
 // held: the reason agent.yaml holds the package for; false when it does not. winget compares ids without case.
 func (w *Winget) held(id string) (string, bool) {
@@ -200,7 +234,7 @@ func (w *Winget) held(id string) (string, bool) {
 // heldNotInstalled: the held ids that are not among the installed ones, sorted.
 func (w *Winget) heldNotInstalled(installed []string) []string {
 	var out []string
-	for _, id := range slices.Sorted(maps.Keys(w.Held)) {
+	for _, id := range w.heldIDs() {
 		if !slices.ContainsFunc(installed, func(have string) bool { return strings.EqualFold(have, id) }) {
 			out = append(out, id)
 		}
@@ -252,7 +286,7 @@ func withIDs(ids []string) string { return "$VordrIds = " + psList(ids) + "\n" +
 
 // withHeld puts the ids agent.yaml holds in front of the list script, which says which of them are installed.
 func withHeld(ids []string) string {
-	return "$VordrHeld = " + psList(ids) + "\n" + BesideScript + "\n" + listScript
+	return "$VordrHeld = " + psList(ids) + "\n" + BesideScript + "\n" + MSIXScript + "\n" + listScript
 }
 
 // psList: ids as a PowerShell array. Every id matches IDPattern, which allows no quote.
