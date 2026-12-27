@@ -1532,13 +1532,21 @@ PowerShell. So kann sie lesen, wer den Host überwacht, und keine Regel für ver
   Ein PC schläft oder ist aus, ohne dass etwas kaputt ist.
   - **Ankündigung:** Der Dienst bekommt die Ankündigung von Windows (`PBT_APMSUSPEND`, Herunterfahren) und meldet
     sie der Leitstelle als Nachricht `power` (`sleeping`, `shutdown`), bevor die Verbindung abreisst.
+  - **Unter Linux** erfährt es der Agent von systemd-logind
+    ([ADR-0286](../docs/adr/0286-a-linux-host-announces-its-sleep-through-logind.md)): das Schlafen jedes Hosts und das
+    Ausschalten eines Geräts, dessen `hostnamectl chassis` `desktop`, `laptop`, `convertible`, `tablet` oder `handset`
+    ist (braucht systemd 255). Er hält eine Verzögerungssperre, darum geht der Host erst, wenn die Meldung draussen
+    ist. Das Ausschalten eines Servers oder einer virtuellen Maschine und jeder Neustart werden nicht angekündigt: Wer
+    nicht zurückkommt, ist `offline`.
+  - **Nach der Meldung** sendet der Agent 30 s lang keinen Heartbeat, weil jede spätere Nachricht „wieder wach“
+    bedeutet.
   - **Bis der PC sich wieder meldet,** zählt die fehlende Verbindung nicht als `offline`; das gilt für jede neue
     Anmeldung und jede Nachricht. Die Host-Sicht trägt `power`, HA bleibt ohne Problem.
   - **Ohne Ankündigung** (Absturz, Netz weg) gilt die Regel wie bisher.
   - **Rückmeldung statt Raten:** Der Zustand kommt als Meldung vom PC und wird nicht aus der abgerissenen
     Verbindung erraten.
   - **Alte Leitstellen** (vor 0.15.0) kennen `power` nicht und trennen die Verbindung. Darum zuerst die Leitstelle
-    erneuern, dann Windows-Agenten anmelden.
+    erneuern, dann Windows-Agenten anmelden und die unter Linux aktualisieren.
 - **Zeitzone für `install.window`** (seit Agent 0.15.0,
   [ADR-0112](../docs/adr/0112-windows-time-zone-through-the-cldr-table.md)):
   - Der Agent liest die Windows-Zonen-ID (`TimeZoneKeyName` unter

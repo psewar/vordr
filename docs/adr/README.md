@@ -319,4 +319,5 @@ Generated from the files by `python3 docs/adr/check_index.py --write`. `build.sh
 | [0283](0283-the-windows-service-install-takes-over-no-folder-another-account-controls.md) | The Windows service install takes over no folder another account controls | accepted | 2026-12-23 |
 | [0284](0284-the-windows-service-install-starts-programs-by-their-full-path.md) | The Windows service install starts programs by their full path | accepted | 2026-12-27 |
 | [0285](0285-npm-on-windows-is-the-one-its-installer-registered.md) | npm on Windows is the one its installer registered | accepted | 2026-12-27 |
+| [0286](0286-a-linux-host-announces-its-sleep-through-logind.md) | A Linux host announces its sleep through logind, a personal one its power-off too | proposed | 2026-12-27 |
 <!-- adr-index:end -->
