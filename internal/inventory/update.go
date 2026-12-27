@@ -8,7 +8,6 @@ import (
 	"io/fs"
 	"net/url"
 	"os"
-	"os/exec"
 	"path"
 	"path/filepath"
 	"runtime"
@@ -595,22 +594,8 @@ func (n *npmPlanner) replacing(before, after map[string]protocol.VetPackage) sho
 	return short
 }
 
-// npm returns how to start npm: under Windows node.exe with npm-cli.js (npm.cmd is a batch file), elsewhere npm.
-func npmCommand() (string, []string, bool) {
-	if runtime.GOOS != "windows" {
-		p, err := exec.LookPath("npm")
-		return p, nil, err == nil
-	}
-	node, err := exec.LookPath("node")
-	if err != nil {
-		return "", nil, false
-	}
-	cli := filepath.Join(filepath.Dir(node), "node_modules", "npm", "bin", "npm-cli.js")
-	_, err = os.Stat(cli)
-	return node, []string{cli}, err == nil
-}
-
-// NpmCommand can be replaced in tests.
+// NpmCommand is how the agent starts npm: the program, its first arguments, and whether npm is there (npm_windows.go,
+// npm_other.go). It can be replaced in tests.
 var NpmCommand = npmCommand
 
 // DefaultNpmCommand is how the agent starts npm; tests that replace NpmCommand put it back with it.
@@ -739,7 +724,7 @@ func entries(path string) (map[string]protocol.VetPackage, bool) {
 
 func (n *npmPlanner) plan(ctx context.Context, targets []target) ([]protocol.VetPackage, UpdateResult) {
 	if _, _, ok := NpmCommand(); !ok {
-		return nil, refused(protocol.CodeRejectedUnsupported, "npm not found")
+		return nil, refused(protocol.CodeRejectedUnsupported, npmMissing)
 	}
 	var before map[string]protocol.VetPackage
 	args := []string{"install", "--package-lock-only", "--ignore-scripts", "--json"}
@@ -967,7 +952,7 @@ func (u *Updater) refresh(ctx context.Context, loc Location, names []string, fla
 		}
 	}
 	if _, _, ok := NpmCommand(); !ok {
-		return refused(protocol.CodeRejectedUnsupported, "npm not found")
+		return refused(protocol.CodeRejectedUnsupported, npmMissing)
 	}
 	var fixes, rest []string
 	for _, name := range names {

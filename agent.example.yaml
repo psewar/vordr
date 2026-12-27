@@ -92,7 +92,8 @@ packages:
                                         # min_age_days (ADR-0111); 1..min_age_days
 # registries: {pypi: https://pypi.org, npm: https://registry.npmjs.org}   # or a mirror
   update: []                            # locations Home Assistant may update (ids, "*" allowed, e.g. [node-red,
-                                        # services-*]); only virtual environments and npm; none by default
+                                        # services-*]); only virtual environments and npm; none by default. On
+                                        # Windows npm needs Node.js installed for all users (ADR-0285)
   allow_scripts: []                     # npm locations whose install scripts may run during an update
   allow_sdist: []                       # Python locations that may build from source distributions
   update_writable_by_others: []         # an update starts nothing where an account other than the one it runs as
