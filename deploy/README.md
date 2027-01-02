@@ -105,6 +105,12 @@ hub:
 vordr-hub approve <node> --fingerprint <fp>              # at the hub, after comparing with the host
 ```
 
+A Linux laptop or desktop that sleeps or is switched off is no `offline` problem
+([ADR-0286](../docs/adr/0286-a-linux-host-announces-its-sleep-through-logind.md)): the agent tells the hub first. It
+goes by `hostnamectl chassis`; a server or a virtual machine announces only its sleep, so that its power-off is still
+reported. `journalctl -u vordr-agent` shows what is announced (`power: ...`). Where the kind of device is wrong,
+`sudo hostnamectl set-chassis laptop` (or `server`) corrects it; restart the agent afterwards.
+
 ## Agent on Windows (Windows Update and winget)
 
 A Windows PC reports the programs winget would update, and updates them at the press of a button (design 11.1).

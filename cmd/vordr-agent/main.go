@@ -782,6 +782,7 @@ func runAgentCtx(ctx context.Context, path string, toFile bool, onClient func(*a
 	if onClient != nil {
 		onClient(client)
 	}
+	go announcePower(ctx, client, logger) // not for a proxy instance: its appliance does not sleep with this host
 	client.Run(ctx)
 	client.WaitRuns() // a stop request does not cut an install run short
 	return 0

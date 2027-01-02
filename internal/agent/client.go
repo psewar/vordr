@@ -120,6 +120,8 @@ type Client struct {
 	running   map[string]bool           // jobs being carried out now, named in the hello (ADR-0114)
 	rebooting bool                      // this agent asked for the host's reboot; it reports the reboot after the boot
 	unsent    map[string]wire.JobStatus // final statuses without a journal that no session took (answer)
+	// quietUntil: no heartbeat before this, the host said it goes away (Power); under stateMu.
+	quietUntil time.Time
 	// secinvRunning: a search of the security inventory runs (startSecurityInventory); under stateMu.
 	secinvRunning bool
 	// readingsRunning: a reading runs (startReadings); under stateMu.
@@ -461,6 +463,9 @@ func (c *Client) heartbeats(ctx context.Context, conn *wire.Conn) {
 		case <-ctx.Done():
 			return
 		case <-t.C:
+			if c.quiet() {
+				continue
+			}
 			if conn.Send(wire.Heartbeat{T: wire.THeartbeat}) != nil {
 				return
 			}
@@ -804,8 +809,23 @@ func (c *Client) sendNow(v any) error {
 
 // Power tells the hub that this host is about to sleep or shut down (wire.PowerSleeping, wire.PowerShutdown), over
 // the current approved session. false: there is none, the hub will see the host go offline instead.
+//
+// The heartbeats pause for powerQuiet: the hub takes any other message as "awake again", so one sent between the notice
+// and the sleep would take the notice back. If the host stays up after all, the next heartbeat does just that.
 func (c *Client) Power(state string) bool {
+	c.stateMu.Lock()
+	c.quietUntil = time.Now().Add(powerQuiet)
+	c.stateMu.Unlock()
 	return c.sendNow(wire.Power{T: wire.TPower, State: state}) == nil
+}
+
+// powerQuiet: longer than a host takes from the notice to its sleep, shorter than the hub's patience (wire.IdleTimeout).
+const powerQuiet = 30 * time.Second
+
+func (c *Client) quiet() bool {
+	c.stateMu.Lock()
+	defer c.stateMu.Unlock()
+	return time.Now().Before(c.quietUntil)
 }
 
 func (c *Client) root() context.Context {

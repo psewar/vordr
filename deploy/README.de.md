@@ -109,6 +109,13 @@ Exit-Codes sind die von `install`. Zum Schluss geben beide den Freigabe-Befehl f
 vordr-hub approve <node> --fingerprint <fp>              # an der Leitstelle, nach Abgleich mit dem Host
 ```
 
+Ein Linux-Laptop oder -Desktop, der schläft oder ausgeschaltet ist, ist kein Problem `offline`
+([ADR-0286](../docs/adr/0286-a-linux-host-announces-its-sleep-through-logind.md)): Der Agent sagt es der Leitstelle
+vorher. Er richtet sich nach `hostnamectl chassis`; ein Server oder eine virtuelle Maschine kündigt nur das Schlafen an,
+damit das Ausschalten weiterhin gemeldet wird. `journalctl -u vordr-agent` zeigt, was angekündigt wird (`power: ...`).
+Stimmt die Art des Geräts nicht, korrigiert sie `sudo hostnamectl set-chassis laptop` (oder `server`); danach den
+Agenten neu starten.
+
 ## Agent unter Windows (Windows Update und winget)
 
 Ein Windows-PC meldet die Programme, die winget aktualisieren würde, und aktualisiert sie auf Knopfdruck

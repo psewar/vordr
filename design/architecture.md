@@ -1462,13 +1462,19 @@ PowerShell, so that whoever watches the host can read them and no rule for hidde
   A PC sleeps or is off without anything being broken.
   - **Announcement:** The service receives the announcement from Windows (`PBT_APMSUSPEND`, shutdown) and reports it
     to the hub as message `power` (`sleeping`, `shutdown`) before the connection drops.
+  - **On Linux** the agent hears it from systemd-logind
+    ([ADR-0286](../docs/adr/0286-a-linux-host-announces-its-sleep-through-logind.md)): the sleep of every host, and the
+    power-off of a device whose `hostnamectl chassis` is `desktop`, `laptop`, `convertible`, `tablet` or `handset`
+    (needs systemd 255). It holds a delay lock, so the host goes only after the notice went out. The power-off of a
+    server or a virtual machine and every reboot are not announced: whoever does not come back is `offline`.
+  - **After the notice** the agent sends no heartbeat for 30 s, because any later message means "awake again".
   - **Until the PC reports again,** the missing connection does not count as `offline`; this holds for every new
     login and every message. The host view carries `power`, HA stays without a problem.
   - **Without an announcement** (crash, network gone) the rule applies as before.
   - **Feedback instead of guessing:** The state comes as a report from the PC and is not guessed from the dropped
     connection.
   - **Old hubs** (before 0.15.0) do not know `power` and drop the connection. So renew the hub first, then enroll
-    Windows agents.
+    Windows agents and update those on Linux.
 - **Time zone for `install.window`** (since agent 0.15.0,
   [ADR-0112](../docs/adr/0112-windows-time-zone-through-the-cldr-table.md)):
   - The agent reads the Windows zone id (`TimeZoneKeyName` under
