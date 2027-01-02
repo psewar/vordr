@@ -174,9 +174,11 @@ class HostLastRun(VordrHostEntity, SensorEntity):
 
 
 class HostCount(VordrHostEntity, SensorEntity):
-    """Pending or security updates; unknown when the last check failed."""
+    """Pending or security updates; unknown when the last check failed. The pending ones are named in the attribute
+    packages, as many as the hub sends (30): the update entity's summary has room for a few only."""
 
     _attr_state_class = SensorStateClass.MEASUREMENT
+    _unrecorded_attributes = frozenset({"packages"})  # like the findings below (ADR-0101)
 
     def __init__(self, coordinator: VordrCoordinator, node: str, key: str, field: str) -> None:
         super().__init__(coordinator, node, key, PLATFORM)
@@ -194,6 +196,10 @@ class HostCount(VordrHostEntity, SensorEntity):
         if self._field != "pending":
             return None
         attrs: dict[str, Any] = {}
+        pending = (self.host.get("system") or {}).get("packages")
+        if isinstance(pending, list) and pending:
+            keys = ("name", "from", "to", "security", "major", "held")
+            attrs["packages"] = [{k: p[k] for k in keys if p.get(k)} for p in pending]
         release, packages = self.host.get("held_release"), self.host.get("held_packages")
         if isinstance(release, str) and release:
             attrs["held_release"] = release
