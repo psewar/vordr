@@ -82,6 +82,7 @@ eval "last=\${$#}"
 case "$last" in
 version) cat "$FAKE_VERSION" ;;
 backup) cat "$FAKE_BACKUP" ;;
+services) cat "$FAKE_SERVICES" ;;
 "install status "*) cat "$FAKE_STATUS" ;;
 "install release "* | "install addon "*) echo "$last" >> "`+f.log+`.installs"; cat "$FAKE_QUEUED" ;;
 *) printf 'state=refused\nreason=unknown_call\n'; exit 2 ;;

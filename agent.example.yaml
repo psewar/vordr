@@ -96,6 +96,11 @@ packages:
                                         # Windows npm needs Node.js installed for all users (ADR-0285)
   allow_scripts: []                     # npm locations whose install scripts may run during an update
   allow_sdist: []                       # Python locations that may build from source distributions
+  weigh_findings: []                    # locations of update whose updates may bring known vulnerabilities, compared
+                                        # with those installed (ADR-0292): one that brings none the location does not
+                                        # have goes in; one that brings others, none worse, asks a person in Home
+                                        # Assistant; malware, a worse one or one nobody can compare stops it. The hub
+                                        # needs osv, kev and epss. Empty: any flagged version stops the update
   update_writable_by_others: []         # an update starts nothing where an account other than the one it runs as
                                         # (on Linux the location's owner, on Windows the agent's) and the host's
                                         # administrators can change the location, a program the update starts or a
@@ -153,6 +158,17 @@ storage:
 #                                       # files; folders stay (ADR-0248)
 #   auto_remove: false                  # with remove_old and install.window: the hub also starts that deletion itself,
 #                                       # once a day in the install window (ADR-0250)
+
+# Which containers and services run (ADR-0288): the agent looks once a minute and tells the hub when that changed, name,
+# image, state and health alone - never an environment, a command line, mounts or ports. Home Assistant shows one sensor
+# with what should run and does not. Off by default. `vordr-agent software` prints what is reported.
+software:
+  containers: false                     # all containers of the Docker Engine socket, Linux only
+#   services: ['shop', 'worker@*']        # systemd services, on Windows services by name or display name; "*" stands for
+#                                         # any characters, alone it is refused: name your own. With target.driver
+#                                         # pfsense: services the firewall lists itself, e.g. 'unbound' (ADR-0290)
+#   problem: true                         # what is down is a problem of the host as well: with a repair, and on a host of
+#                                         # the first ring it holds back the installs of the later ones
 
 # Live detection (ADR-0251), Windows only: the agent reads a fixed catalog of Windows events (logons, new services and
 # tasks, PowerShell script blocks, Defender, Sysmon where installed) and sends them every 30 s to a hub with a

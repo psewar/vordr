@@ -618,8 +618,8 @@ func TestEveryFieldOfTheMessagesIsBounded(t *testing.T) {
 			oversize(reflect.ValueOf(&st).Elem(), "", target)
 			return boundJobStatus(&st).whole()
 		}},
-		// No field is bounded by its type alone: a switch the hub fills in (malicious) is refused when set (ADR-0196).
-		"vet request": {reflect.TypeFor[wire.Vet](), []string{"t"}, func(target string) bool {
+		// A switch the hub fills in (malicious) is refused when set (ADR-0196); weigh is the agent's to set (ADR-0292).
+		"vet request": {reflect.TypeFor[wire.Vet](), []string{"t", "weigh"}, func(target string) bool {
 			v := vetAtTheBounds()
 			oversize(reflect.ValueOf(&v).Elem(), "", target)
 			return boundVet(&v).whole()

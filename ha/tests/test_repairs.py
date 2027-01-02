@@ -690,6 +690,67 @@ BRANCH = {
 }
 
 
+def decision(ident: str = "d1", **over: Any) -> dict[str, Any]:
+    """An update the hub asks a person about (ADR-0292)."""
+    return {
+        "id": ident,
+        "location": "app",
+        "at": "2026-11-01T02:00:00Z",
+        "installed": {"vulnerabilities": 5, "severity": "HIGH", "epss": 0.015},
+        "closed": 2,
+        "new": [{"name": "lib-a", "version": "2.0.0", "advisory": "GHSA-a", "severity": "LOW", "epss": 0.001}],
+        "new_total": 1,
+        **over,
+    }
+
+
+async def test_a_decision_is_a_repair_that_installs_anyway(
+    hass: HomeAssistant, fake_hub: FakeHub, entry: MockConfigEntry
+) -> None:
+    """ADR-0292: an update with new vulnerabilities, none worse, is a fixable repair of its own, beside the host's
+    problem. Its dialog names what is new and what is installed; its fix accepts exactly this decision."""
+    view = {"capabilities": INSTALLS, "problem": VULNERABLE}
+    fake_hub.hosts["h"] = host_view("h", **view, packages={**found(), "decisions": [decision()]})
+    await setup(hass, entry)
+    made = issue(hass, "decide_h:d1")
+    assert made is not None and made.is_fixable and made.translation_key == "accept_findings"
+    assert issue(hass, "problem_h") is not None
+    flow = await start_fix(hass, "decide_h:d1")
+    assert flow["description_placeholders"] == {
+        "node": "h",
+        "update": "app",
+        "installed": "5",
+        "worst": "HIGH, EPSS 1.5 %",
+        "closed": "2",
+        "count": "1",
+        "new": "lib-a 2.0.0 (GHSA-a: LOW, EPSS 0.1 %)",
+    }
+    result = await confirm(hass, flow)
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    sent = fake_hub.commands[-1]
+    assert (sent["command"], sent["node"]) == ("accept_findings:d1", "h") and "reason" not in sent
+
+
+async def test_a_decision_goes_when_the_hub_asks_about_something_else(
+    hass: HomeAssistant, fake_hub: FakeHub, entry: MockConfigEntry
+) -> None:
+    """Another new finding is another decision: the open dialog of the old one installs nothing, and the repair goes."""
+    fake_hub.hosts["h"] = host_view("h", capabilities=INSTALLS, packages={**found(), "decisions": [decision()]})
+    await setup(hass, entry)
+    flow = await start_fix(hass, "decide_h:d1")
+    other = decision("d2", package="lib", new_total=30)
+    await fake_hub.push_host(host_view("h", capabilities=INSTALLS, packages={**found(), "decisions": [other]}))
+    await wait_until(lambda: issue(hass, "decide_h:d2") is not None)
+    assert issue(hass, "decide_h:d1") is None
+    names = issue(hass, "decide_h:d2").translation_placeholders
+    assert names["update"] == "app/lib" and names["count"] == "30" and names["new"].endswith("; …")
+    result = await confirm(hass, flow)
+    assert result["type"] is FlowResultType.ABORT and result["reason"] == "no_longer_needed"
+    assert not [c for c in fake_hub.commands if c["command"].startswith("accept_findings")]
+    await fake_hub.push_host(host_view("h", capabilities=INSTALLS, packages=found()))
+    await wait_until(lambda: issue(hass, "decide_h:d2") is None)
+
+
 async def test_hold_repair_holds_the_release(hass: HomeAssistant, fake_hub: FakeHub, entry: MockConfigEntry) -> None:
     """ADR-0208: where the hub offers the hold, the repair of a release in another branch is fixable; its dialog names
     the release, its fix asks the hub to hold exactly it, and the repair goes with the problem. The problem sensor keeps

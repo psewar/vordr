@@ -2,7 +2,8 @@
 installing updates pending too long that a button takes (ADR-0203), holding a release a host offers only in another
 branch (ADR-0208), refreshing dependencies with a known vulnerability (ADR-0211), installing one of Home Assistant's
 own updates
-again, at once, after its install failed (ADR-0165, ADR-0182), and approving a waiting host where the hub allows it
+again, at once, after its install failed (ADR-0165, ADR-0182), installing an update whose new vulnerabilities a person
+accepts (ADR-0292), and approving a waiting host where the hub allows it
 (ADR-0192)."""
 
 from __future__ import annotations
@@ -15,6 +16,7 @@ import voluptuous as vol
 
 from .client import CODE_HUB_NOT_CONNECTED, CODE_HUB_WITHOUT_APPROVAL, CODE_HUB_WITHOUT_HOLD
 from .coordinator import (
+    ACCEPT_FINDINGS_KIND,
     APPROVE_HOST_KIND,
     BACKUP_REFUSALS,
     FINGERPRINT_PATTERN,
@@ -22,9 +24,11 @@ from .coordinator import (
     REFRESH_DEPS_KIND,
     STALE_INSTALL_KIND,
     VordrCoordinator,
+    decision_names,
     failed_install,
     failed_install_names,
     install_again_offered,
+    open_decisions,
     problem_reasons,
     reboot_held,
     reboot_required,
@@ -221,6 +225,28 @@ class RefreshDependenciesFlow(_HostFlow):
         return f"refresh_deps:{self._location}"
 
 
+class AcceptFindingsFlow(_HostFlow):
+    """Install an update although it brings known vulnerabilities the location does not have (ADR-0292): the dialog
+    names them beside what is installed, and the command carries the id that stands for exactly these. Should the plan
+    bring others by the time it runs, the hub refuses it and asks anew."""
+
+    # An install job like the stale repair's, with the same refusals.
+    refusals = StaleInstallFlow.refusals
+
+    def __init__(self, entry_id: str, node: str, decision: str) -> None:
+        super().__init__(entry_id, node)
+        self._decision = decision
+
+    def _shown(self, host: dict[str, Any] | None) -> dict[str, str]:
+        return decision_names(host, self._decision)
+
+    def _still(self, host: dict[str, Any]) -> str:
+        return "" if self._decision in open_decisions(host) else "no_longer_needed"
+
+    def _command(self, host: dict[str, Any]) -> str:
+        return f"accept_findings:{self._decision}"
+
+
 # ADR-0208: the hub's codes of hold_release besides ok, and the client's, that have their own text in the fix dialog
 # (hold_<code>). Any other shows with its code (hold_refused).
 HOLD_REFUSALS: Final = frozenset(
@@ -401,7 +427,7 @@ async def async_create_fix_flow(
 ) -> RepairsFlow:
     """Home Assistant asks for the flow of a fixable repair: install_again_<node>, reboot_<node>, waiting_<node>,
     problem_<node> while a button takes its stale updates, its release can be held or a refresh reaches its vulnerable
-    packages, or ha_update_failed_<object id>."""
+    packages, decide_<node>:<decision>, or ha_update_failed_<object id>."""
     data = data or {}
     if data.get("kind") == FIX_KIND:
         return HaUpdateRetryFlow(str(data.get("entry_id") or ""), str(data.get("entity_id") or ""))
@@ -416,6 +442,10 @@ async def async_create_fix_flow(
     if data.get("kind") == REFRESH_DEPS_KIND:
         return RefreshDependenciesFlow(
             str(data.get("entry_id") or ""), str(data.get("node") or ""), str(data.get("location") or "")
+        )
+    if data.get("kind") == ACCEPT_FINDINGS_KIND:
+        return AcceptFindingsFlow(
+            str(data.get("entry_id") or ""), str(data.get("node") or ""), str(data.get("decision") or "")
         )
     flow = InstallAgainFlow if data.get("kind") == "install_again" else RebootFlow
     return flow(str(data.get("entry_id") or ""), str(data.get("node") or ""))

@@ -95,6 +95,8 @@ HOLD_RELEASE_KIND = "hold_release"
 RELEASE_MAX = 64
 # ADR-0211: the kind and the text key of the problem repair while its fix refreshes dependencies with a finding.
 REFRESH_DEPS_KIND = "refresh_dependencies"
+# ADR-0292: an update a person decides on, as it brings vulnerabilities the location does not have, none worse.
+ACCEPT_FINDINGS_KIND = "accept_findings"
 
 
 def valid_reason(value: Any) -> str:
@@ -268,6 +270,43 @@ def refresh_names(host: dict[str, Any] | None, location: str) -> dict[str, str]:
     named = refresh_packages((host or {}).get("problem"), host).get(location) or []
     more = ", …" if len(named) > PACKAGES_NAMED else ""
     return {"location": location or "?", "packages": (", ".join(named[:PACKAGES_NAMED]) + more) if named else "?"}
+
+
+def open_decisions(host: dict[str, Any] | None) -> dict[str, dict[str, Any]]:
+    """ADR-0292: the updates of a host the hub asks a person about, by the id that stands for exactly their new
+    findings."""
+    out: dict[str, dict[str, Any]] = {}
+    for decision in ((host or {}).get("packages") or {}).get("decisions") or []:
+        if isinstance(decision, dict) and isinstance(ident := decision.get("id"), str) and ident:
+            out[ident] = decision
+    return out
+
+
+def _rated(finding: dict[str, Any]) -> str:
+    """A rating and an EPSS score as the source and the hub gave them: "HIGH, EPSS 1.5 %"; "?" for what is missing."""
+    score = finding.get("epss")
+    return f"{finding.get('severity') or '?'}, EPSS " + (f"{score * 100:.2g} %" if score is not None else "?")
+
+
+def decision_names(host: dict[str, Any] | None, ident: str) -> dict[str, str]:
+    """What the fix dialog of a decision names: what would be updated, what the update closes and brings, and the worst
+    that is installed now; "?" while the hub does not ask (any more)."""
+    decision = open_decisions(host).get(ident)
+    if decision is None:
+        return dict.fromkeys(("update", "installed", "worst", "closed", "count", "new"), "?")
+    installed = decision.get("installed") or {}
+    brings = decision.get("new") or []
+    total = decision.get("new_total", len(brings))
+    named = [f"{n.get('name')} {n.get('version')} ({n.get('advisory')}: {_rated(n)})" for n in brings[:PACKAGES_NAMED]]
+    package = decision.get("package")
+    return {
+        "update": f"{decision.get('location')}/{package}" if package else str(decision.get("location") or "?"),
+        "installed": str(installed.get("vulnerabilities", "?")),
+        "worst": _rated(installed),
+        "closed": str(decision.get("closed", "?")),
+        "count": str(total),
+        "new": "; ".join(named) + ("; …" if total > len(named) else ""),
+    }
 
 
 def failed_install_names(host: dict[str, Any] | None) -> dict[str, str]:
@@ -537,6 +576,7 @@ class VordrCoordinator(DataUpdateCoordinator[VordrData]):
         self._runs[node] = seen
         self._reboot_issue(node, host, problem)
         self._storage_issues(node, host)
+        self._decision_issues(node, host)
 
         device = host.get("device") or {}
         reg = dr.async_get(self.hass)
@@ -587,6 +627,7 @@ class VordrCoordinator(DataUpdateCoordinator[VordrData]):
         ir.async_delete_issue(self.hass, DOMAIN, f"reboot_{node}")
         ir.async_delete_issue(self.hass, DOMAIN, f"install_again_{node}")
         self._storage_issues(node, None)
+        self._decision_issues(node, None)
         reg = dr.async_get(self.hass)
         if entry := reg.async_get_device_by_identifier(host_device(node), self.config_entry.entry_id):
             reg.async_remove_device(entry.id)
@@ -767,6 +808,32 @@ class VordrCoordinator(DataUpdateCoordinator[VordrData]):
                 severity=ir.IssueSeverity.WARNING,
                 translation_key=issue.key,
                 translation_placeholders=issue.placeholders,
+            )
+
+    def _decision_issues(self, node: str, host: dict[str, Any] | None) -> None:
+        """ADR-0292: a fixable repair for each update the hub asks a person about; its fix installs it. Gone once the
+        hub no longer asks: installed, weighed otherwise, or the location changed. None: the host is gone. What is there
+        to take away comes from the issue registry, as for the storage repairs."""
+        prefix = f"decide_{node}:"
+        open_now = open_decisions(host)
+        for domain, issue_id in list(ir.async_get(self.hass).issues):
+            if domain == DOMAIN and issue_id.startswith(prefix) and issue_id.removeprefix(prefix) not in open_now:
+                ir.async_delete_issue(self.hass, DOMAIN, issue_id)
+        for ident in open_now:
+            ir.async_create_issue(
+                self.hass,
+                DOMAIN,
+                f"{prefix}{ident}",
+                is_fixable=True,
+                severity=ir.IssueSeverity.WARNING,
+                translation_key=ACCEPT_FINDINGS_KIND,
+                translation_placeholders={"node": node, **decision_names(host, ident)},
+                data={
+                    "entry_id": self.config_entry.entry_id,
+                    "node": node,
+                    "kind": ACCEPT_FINDINGS_KIND,
+                    "decision": ident,
+                },
             )
 
     def _waiting_issues(self, hub: dict[str, Any] | None) -> None:

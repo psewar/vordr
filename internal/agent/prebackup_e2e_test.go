@@ -135,6 +135,7 @@ func buildBackupFixture(t *testing.T, last map[string]time.Time, withHypervisor 
 		f.hv = hv
 		hv.Backups = &GuestBackups{Storage: "pbs", Timeout: time.Hour,
 			Exists: func(kind, id string) bool { return kind+"/"+id == "ct/302" },
+			Status: func(context.Context, string, string) (string, string) { return guestRunning, "" },
 			Vzdump: func(context.Context, ...string) runner.Result {
 				f.vzdumps.Add(1)
 				f.mu.Lock()
@@ -298,6 +299,49 @@ func TestBackupWaitsForTheHypervisorsFirstReport(t *testing.T) {
 	close(check.release)
 	if st := waitDone(t, done); st.Code != protocol.CodeOK || f.vzdumps.Load() != 1 || f.inst.calls.Load() != 1 {
 		t.Fatalf("result %+v, vzdump %d, installs %d", st, f.vzdumps.Load(), f.inst.calls.Load())
+	}
+}
+
+// A guest whose entry names its own hypervisor is backed up there (ADR-0293). The one of before_install still has a
+// stopped copy of the guest and is not asked at all.
+func TestInstallIsBackedUpByTheGuestsOwnHypervisor(t *testing.T) {
+	f := newBackupFixture(t, map[string]time.Time{"ct/302": time.Now().Add(-30 * time.Hour)}, true)
+	f.setVzdump(func() runner.Result { return runner.Result{} }) // hv: "done", but the new host makes the backup
+	cfg := f.pbs.config(t)
+	cfg.Guests[0].Hypervisor = "hv2"
+	b, err := hub.NewBackups(cfg, time.Now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.hub.srv.Backups = b
+	if gate := f.hub.srv.Admin(hub.AdminRequest{Cmd: "backup", Node: "guest"}); gate.Code != hub.AdminBackupHostUnknown ||
+		gate.Backup.BeforeInstall != "hv2" {
+		t.Fatalf("before hv2 is there: %+v %+v", gate, gate.Backup)
+	}
+
+	var made atomic.Int32
+	hv2 := f.hub.client(t, "hv2", &fakeChecker{})
+	hv2.Backups = &GuestBackups{Storage: "pbs", Timeout: time.Hour,
+		Exists: func(kind, id string) bool { return kind+"/"+id == "ct/302" },
+		Status: func(context.Context, string, string) (string, string) { return guestRunning, "" },
+		Vzdump: func(context.Context, ...string) runner.Result {
+			made.Add(1)
+			f.pbs.set("ct/302", time.Now())
+			return runner.Result{}
+		}}
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	go hv2.Run(ctx)
+	waitFor(t, "hv2 pending", func() bool { return state(f.hub.reg, "hv2") == wire.StatePendingApproval })
+	f.hub.srv.Admin(hub.AdminRequest{Cmd: "approve", Node: "hv2", Fingerprint: hv2.ID.Fingerprint()})
+	waitFor(t, "hv2 online", func() bool { online, _ := f.hub.srv.Online("hv2"); return online })
+
+	gate, st := f.install(t)
+	if gate.Code != hub.AdminOK || gate.Backup.BeforeInstall != "hv2" || st.Code != protocol.CodeOK {
+		t.Fatalf("gate %+v %+v, result %+v", gate, gate.Backup, st)
+	}
+	if made.Load() != 1 || f.vzdumps.Load() != 0 || f.inst.calls.Load() != 1 {
+		t.Fatalf("backups by hv2 %d, by hv %d, installs %d", made.Load(), f.vzdumps.Load(), f.inst.calls.Load())
 	}
 }
 

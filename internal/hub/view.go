@@ -236,6 +236,14 @@ func (s *Server) HostView(e Entry, now time.Time) wire.HostView {
 		v.Readings = s.Readings.View(e.Node)
 		v.Capabilities.RemoveOldFiles = s.oldFiles(e)
 	}
+	if s.Software != nil {
+		v.Software = s.Software.View(e.Node)
+		// Only where agent.yaml says so, and only while the host is there: of one that is offline or asleep nobody knows. As
+		// any problem of a canary it holds back the installs of the later rings.
+		if r := v.Software; r != nil && online && r.Problem && r.Down() > 0 {
+			reasons = append(reasons, ReasonSoftwareNotRunning)
+		}
+	}
 	if s.Detection != nil {
 		v.Detection = s.Detection.View(e.Node) // only shown: the hub cannot tell an attack from an administrator
 	}
@@ -285,7 +293,8 @@ func deviceView(e Entry) wire.DeviceView {
 	if v := e.Facts.Virtualization; v != "" && v != "none" && v != "unknown" {
 		model += " · " + v
 	}
-	return wire.DeviceView{Name: "Vördr " + e.Node, Model: model, AgentVersion: e.AgentVersion}
+	return wire.DeviceView{Name: "Vördr " + e.Node, Model: model, AgentVersion: e.AgentVersion,
+		Hardware: e.Facts.Hardware}
 }
 
 // systemView: a package set has no single version, so installed_version names the system (design 8.3); the pending
@@ -468,6 +477,19 @@ func (s *Server) Resolve(node, cmd string) (protocol.Verb, string, AdminCode) {
 			return "", "", AdminNotAllowed
 		}
 		return protocol.VerbInstall, sc.String(), AdminOK
+	case strings.HasPrefix(cmd, acceptCommand):
+		// An update a person decided on (ADR-0292): the one the open decision is about.
+		if !slices.Contains(e.Verbs, protocol.VerbInstall) {
+			return "", "", AdminVerbUnsupported
+		}
+		if s.Packages == nil {
+			return "", "", AdminNotAllowed
+		}
+		scope := s.Packages.DecisionScope(node, strings.TrimPrefix(cmd, acceptCommand))
+		if scope == "" {
+			return "", "", AdminNotAllowed
+		}
+		return protocol.VerbInstall, scope, AdminOK
 	case strings.HasPrefix(cmd, "refresh_deps:"):
 		// Dependencies with findings (ADR-0104): a location the host reported as refreshable.
 		sc, ok := protocol.ParseScope("deps:" + strings.TrimPrefix(cmd, "refresh_deps:"))

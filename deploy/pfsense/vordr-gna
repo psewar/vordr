@@ -5,6 +5,7 @@
 #
 #   version                       firmware and update facts (key=value lines)
 #   backup                        config.xml on stdout
+#   services                      the firewall's own services and whether they run (ADR-0290)
 #   window status                 the update window: open entries and when the root job last looked
 #   window open <address> <min>   ask the root job to let a listed device reach its vendor for 1..30 minutes
 #   window close <address>        ask the root job to close it again
@@ -113,6 +114,16 @@ version)
 backup)
 	[ $# -eq 1 ] || refuse bad_arguments 2
 	exec cat "$CONFIG"
+	;;
+services)
+	[ $# -eq 1 ] || refuse bad_arguments 2
+	# The caller compares both times of this clock, so that its own does not matter.
+	echo "answered_at=$(date +%s)"
+	if [ -f "$STATE/services" ]; then
+		cat "$STATE/services"
+	else
+		echo "services_checked_at=never"
+	fi
 	;;
 window)
 	case "${2:-}" in

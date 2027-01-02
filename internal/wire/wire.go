@@ -19,6 +19,9 @@
 //	                                                 (design/security-findings.md 6, ADR-0216)
 //	agent -> hub    readings    {volumes, folders}   free space and the size of watched folders after every check; only
 //	                                                 to a hub whose status announced FeatureReadings (ADR-0237)
+//	agent -> hub    software    {kinds, entries}     which containers and named services run, when that changed and
+//	                                                 with every check; only to a hub that announced FeatureSoftware
+//	                                                 (ADR-0288)
 //	agent -> hub    events      {events, dropped, channels}  the catalog's Windows events since the last one, every
 //	                                                 EventsInterval; only to a hub whose status announced
 //	                                                 FeatureDetection (ADR-0251); long scripts and other long
@@ -42,6 +45,7 @@ import (
 	"github.com/psewar/vordr/internal/protocol"
 	"github.com/psewar/vordr/internal/readings"
 	"github.com/psewar/vordr/internal/secinv"
+	"github.com/psewar/vordr/internal/software"
 	"github.com/psewar/vordr/internal/source"
 )
 
@@ -74,6 +78,8 @@ const (
 	TSystemInventory = "system_inventory"
 	// TReadings: agent -> hub, what a host measures besides its updates (Readings).
 	TReadings = "readings"
+	// TSoftware: agent -> hub, which containers and named services of a host run (Software).
+	TSoftware = "software"
 	// TEvents: agent -> hub, the Windows events of the detection catalog (Events, ADR-0251).
 	TEvents = "events"
 	TWatch  = "watch" // hub -> agent (Watch, ADR-0256)
@@ -86,6 +92,11 @@ type Vet struct {
 	JobID     string                `json:"job_id"`
 	Ecosystem string                `json:"ecosystem"`
 	Packages  []protocol.VetPackage `json:"packages"`
+	// Weigh: compare the plan's findings with those installed (ADR-0292), for a location agent.yaml names in
+	// packages.weigh_findings. Gone: what the update takes away, so that the hub can say what it closes. Both only to a
+	// hub that announced FeatureWeigh.
+	Weigh bool                  `json:"weigh,omitempty"`
+	Gone  []protocol.VetPackage `json:"gone,omitempty"`
 }
 
 // VetResult is the hub's signed answer (protocol.Vet).
@@ -105,6 +116,8 @@ const (
 	FeatureInventory = "inventory"
 	// FeatureVet: the hub answers vet messages, so pip/npm updates can run (11.4).
 	FeatureVet = "vet"
+	// FeatureWeigh: the hub takes wire.Vet.Weigh and answers it with protocol.Vet.Weighed (ADR-0292).
+	FeatureWeigh = "weigh"
 	// FeatureAck: the hub takes Runs in the hello and acknowledges every final job status (ADR-0114). It is announced
 	// in the challenge already, because the hello comes before the status, and an older hub refuses a hello with
 	// fields it does not know.
@@ -129,6 +142,9 @@ const (
 	// announced it. A further kind of value in the message needs no further feature: a hub that does not know it
 	// ignores it.
 	FeatureReadings = "readings"
+	// FeatureSoftware: the hub keeps which containers and services of its hosts run (ADR-0288). An agent looks and sends
+	// only for a hub that announced it.
+	FeatureSoftware = "software"
 	// FeatureHybrid: in a challenge, the hub signed it with its hybrid key and takes a hello signed with a hybrid key
 	// (ADR-0223). To an agent only when it asked (SignatureSchemeHeader), to Home Assistant always: a hub before it
 	// refuses a hello whose key is not Ed25519 alone. From then on it signs this agent's jobs, vet answers and
@@ -154,6 +170,9 @@ const (
 	// FeatureLive: the hub takes PolicySummary.Live in the hello and passes on what a watched host sends (ADR-0256).
 	// Announced in the challenge, like FeatureAck, and to clients in their status: they may send watch and control.
 	FeatureLive = "live"
+	// FeatureHardware: the hub takes facts.Host.Hardware in the hello (ADR-0289). Announced in the challenge, like
+	// FeatureAck.
+	FeatureHardware = "hardware"
 )
 
 // FeatureEcosystem: the hub matches the packages of ecosystem e, one beyond PyPI and npm (versions.Ecosystem.Extra),
@@ -187,6 +206,16 @@ type Readings struct {
 // (protocol.MaxStorageText). Every host view carries the readings to every client, and a snapshot of all hosts must stay
 // within MaxMessage.
 const MaxReadings = 64 << 10
+
+// Software is which containers and named services of a host run (ADR-0288). The hub refuses it whole when it is larger
+// than MaxSoftware or a field is out of its bound (internal/hub/software.go), and keeps the host's last one.
+type Software struct {
+	T string `json:"t"`
+	software.Report
+}
+
+// MaxSoftware bounds one software message; the agent leaves out entries until it fits.
+const MaxSoftware = 128 << 10
 
 // Events carries a host's detection batch (ADR-0251). The hub refuses it whole when it is larger than MaxEvents or a
 // field is out of its bound (internal/hub/detection.go); an agent fills a message only up to that size.

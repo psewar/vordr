@@ -320,4 +320,11 @@ Generated from the files by `python3 docs/adr/check_index.py --write`. `build.sh
 | [0284](0284-the-windows-service-install-starts-programs-by-their-full-path.md) | The Windows service install starts programs by their full path | accepted | 2026-12-27 |
 | [0285](0285-npm-on-windows-is-the-one-its-installer-registered.md) | npm on Windows is the one its installer registered | accepted | 2026-12-27 |
 | [0286](0286-a-linux-host-announces-its-sleep-through-logind.md) | A Linux host announces its sleep through logind, a personal one its power-off too | proposed | 2026-12-27 |
+| [0287](0287-the-package-index-is-written-package-by-package-without-versions-its-ranges-cover.md) | The package index is written package by package, without versions its ranges cover | proposed | 2026-12-28 |
+| [0288](0288-hosts-report-which-containers-and-named-services-run.md) | Hosts report which containers and named services run | accepted | 2026-12-30 |
+| [0289](0289-hosts-report-their-hardware-without-anything-that-identifies-the-device.md) | Hosts report their hardware, without anything that identifies the device | accepted | 2026-12-30 |
+| [0290](0290-a-firewall-lists-its-own-services-through-the-proxy-agent.md) | A firewall lists its own services through the proxy agent | accepted | 2026-12-30 |
+| [0291](0291-the-hardware-of-a-host-is-one-sensor-in-home-assistant.md) | The hardware of a host is one sensor in Home Assistant | proposed | 2026-12-31 |
+| [0292](0292-an-updates-vulnerabilities-are-weighed-against-the-installed-ones.md) | An update's vulnerabilities are weighed against the installed ones | proposed | 2027-01-01 |
+| [0293](0293-each-guest-names-its-hypervisor-and-only-a-running-guest-is-backed-up.md) | Each guest names its hypervisor, and only a running guest is backed up | accepted | 2026-12-28 |
 <!-- adr-index:end -->

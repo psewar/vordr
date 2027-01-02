@@ -23,6 +23,13 @@ same-e-3.0                         =   up-to-date with remote
 vendor-pkg-f-1.2.0                 <   needs updating (remote has 1.3.0_1)
 `
 
+// servicesAnswer is what the root job's PHP prints, after a notice of PHP itself.
+const servicesAnswer = `Notice: something about the configuration
+services_count=2
+service=dns running auto DNS Resolver
+service=proxy stopped unknown Load Balancer
+`
+
 // box is one installation of both scripts in a temp dir, with pfctl, pkg, logger and chown stubbed.
 type box struct {
 	t                                      *testing.T
@@ -97,6 +104,16 @@ esac
 [ "$*" = "-n kern.boottime" ] || { echo "unexpected sysctl $*" >&2; exit 1; }
 echo "{ sec = $(cat "`+d+`/boot"), usec = 1 } Thu Jan  1 00:16:40 1970"
 `, 0o755)
+	// php -d display_errors=0 -r <code> answers what the file services-answer holds and ends with the code in php-rc.
+	write(t, filepath.Join(stubs, "php"), `#!/bin/sh
+echo run >> "`+d+`/php.log"
+case "$1 $2 $3 $4" in
+"-d display_errors=0 -r "*get_services*) cat "`+d+`/services-answer"; exit "$(cat "`+d+`/php-rc")" ;;
+*) echo "unexpected php $*" >&2; exit 1 ;;
+esac
+`, 0o755)
+	write(t, filepath.Join(d, "services-answer"), servicesAnswer, 0o644)
+	write(t, filepath.Join(d, "php-rc"), "0\n", 0o644)
 	write(t, filepath.Join(d, "boot"), "1000\n", 0o644)
 	write(t, filepath.Join(d, "install-rc"), "0\n", 0o644)
 	must(t, os.Mkdir(filepath.Join(d, "installed"), 0o755))
@@ -228,6 +245,7 @@ func TestForcedCommandRefuses(t *testing.T) {
 		{"/bin/sh -c id", 2, "unknown_call"},
 		{"version extra", 2, "bad_arguments"},
 		{"backup ; sh", 2, "bad_arguments"},
+		{"services all", 2, "bad_arguments"},
 		{"window", 2, "unknown_call"},
 		{"window frobnicate", 2, "unknown_call"},
 		{"window status now", 2, "bad_arguments"},

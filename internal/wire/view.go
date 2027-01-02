@@ -4,11 +4,13 @@ import (
 	"time"
 
 	"github.com/psewar/vordr/internal/detection"
+	"github.com/psewar/vordr/internal/facts"
 	"github.com/psewar/vordr/internal/inventory"
 	"github.com/psewar/vordr/internal/investigate"
 	"github.com/psewar/vordr/internal/protocol"
 	"github.com/psewar/vordr/internal/readings"
 	"github.com/psewar/vordr/internal/secinv"
+	"github.com/psewar/vordr/internal/software"
 )
 
 // MaxHostView bounds one host's view in bytes of JSON, far above what a host's view holds (ADR-0278): one host takes at
@@ -98,6 +100,9 @@ type HostView struct {
 	// Readings: free space and the size of watched folders as the agent last measured them (ADR-0237); nil from an
 	// agent that sends none. Their states are no Problem: a full disk on one host holds nothing back on another.
 	Readings *readings.Readings `json:"readings,omitempty"`
+	// Software: which containers and named services run, as the agent last saw them (ADR-0288); nil from a host whose
+	// agent.yaml asks for none. What is down is a Problem only where agent.yaml says so (software.Report.Problem).
+	Software *software.Report `json:"software,omitempty"`
 	// Detection: what the hub's Sigma rules found in the host's events (ADR-0251); nil while the host sent none.
 	Detection *DetectionView `json:"detection,omitempty"`
 	// Investigations: the last result of each kind of investigate job (ADR-0252), in the order of investigate.Kinds;
@@ -414,6 +419,42 @@ type PackagesView struct {
 	MinAgeDaysSecurity int `json:"min_age_days_security,omitempty"`
 	// Updates: at most MaxUpdates outdated packages, those with a candidate first.
 	Updates []UpdateView `json:"updates,omitempty"`
+	// Decisions (ADR-0292): updates that bring known vulnerabilities the location does not have, none worse than those
+	// it has. A client may offer each to a person; the command accept_findings:<id> installs it.
+	Decisions []DecisionView `json:"decisions,omitempty"`
+}
+
+// MaxDecisionFindings caps DecisionView.New, the most severe first; NewTotal is complete.
+const MaxDecisionFindings = 20
+
+// DecisionView is one update a person has to decide on.
+type DecisionView struct {
+	// ID stands for exactly these new findings of this update: with another one the hub asks anew.
+	ID       string    `json:"id"`
+	Location string    `json:"location"`
+	Package  string    `json:"package,omitempty"` // the update is for this package alone
+	At       time.Time `json:"at"`
+	// Installed: what the location has now. Closed: how many of those the update ends, as far as the agent knows.
+	Installed WeighedSide  `json:"installed"`
+	Closed    int          `json:"closed"`
+	New       []NewFinding `json:"new"`
+	NewTotal  int          `json:"new_total"`
+}
+
+// WeighedSide: the vulnerabilities of a location, malware left out, with the worst rating and the highest EPSS score.
+type WeighedSide struct {
+	Vulnerabilities int      `json:"vulnerabilities"`
+	Severity        string   `json:"severity,omitempty"`
+	EPSS            *float64 `json:"epss,omitempty"`
+}
+
+// NewFinding is a vulnerability an update brings along.
+type NewFinding struct {
+	Name     string   `json:"name"`
+	Version  string   `json:"version"`
+	Advisory string   `json:"advisory"`
+	Severity string   `json:"severity,omitempty"`
+	EPSS     *float64 `json:"epss,omitempty"`
 }
 
 // MaxFindings caps PackagesView.Findings; the counts are always complete.
@@ -564,6 +605,8 @@ type DeviceView struct {
 	Name         string `json:"name"` // "Vördr <node>"
 	Model        string `json:"model"`
 	AgentVersion string `json:"agent_version"`
+	// Hardware: the machine as the agent reports it (ADR-0289, ADR-0291); absent when it found out nothing.
+	Hardware facts.Hardware `json:"hardware,omitzero"`
 }
 
 // ProblemView carries codes only (reasons, result codes) and no text: Home Assistant writes the texts, in the

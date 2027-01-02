@@ -17,6 +17,7 @@ import (
 
 	"github.com/gorilla/websocket"
 
+	"github.com/psewar/vordr/internal/facts"
 	"github.com/psewar/vordr/internal/hub"
 	"github.com/psewar/vordr/internal/identity"
 	"github.com/psewar/vordr/internal/policy"
@@ -502,6 +503,24 @@ func TestNoBurstInTheHelloToAnOlderHub(t *testing.T) {
 	hello := <-o.hello
 	if hello["last_install"] == nil || hello["next_install"] != nil || strings.Contains(string(hello["policy"]), "install_burst") {
 		t.Fatalf("hello: last %s, next %s, policy %s", hello["last_install"], hello["next_install"], hello["policy"])
+	}
+}
+
+// The hardware stays out of the hello to a hub that does not announce it: such a hub refuses a hello with a field it does
+// not know (ADR-0289). The agent keeps it for the next hub.
+func TestNoHardwareInTheHelloToAnOlderHub(t *testing.T) {
+	o := startOldHub(t, true)
+	c := o.client(t, "golf", &fakeChecker{})
+	c.Facts.Hardware = facts.Hardware{Model: "Server 100", Memory: 64 << 30}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go c.session(ctx)
+	hello := <-o.hello
+	if s := string(hello["facts"]); !strings.Contains(s, `"os"`) || strings.Contains(s, "hardware") {
+		t.Fatalf("facts: %s", s)
+	}
+	if c.Facts.Hardware.Model != "Server 100" {
+		t.Fatalf("%+v", c.Facts)
 	}
 }
 

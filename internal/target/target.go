@@ -19,6 +19,7 @@ import (
 
 	"github.com/psewar/vordr/internal/policy"
 	"github.com/psewar/vordr/internal/protocol"
+	"github.com/psewar/vordr/internal/software"
 )
 
 // Status is what one check found on the appliance.
@@ -113,6 +114,12 @@ type Driver interface {
 	// Backup exports the configuration and checks its form (not empty, the format's header); it returns the export and
 	// the file extension to store it under, with its dot (".dss"). Store.Save refuses one without.
 	Backup(ctx context.Context) ([]byte, string, Result)
+}
+
+// ServiceLister is a driver whose device lists its own services (ADR-0290).
+type ServiceLister interface {
+	Driver
+	Services(ctx context.Context) ([]software.Entry, Result)
 }
 
 // Open builds the driver agent.yaml names. cfg must have passed check-config.

@@ -30,11 +30,11 @@ Integration zeigt die Sichten der Leitstelle und fragt Befehle an.
 |---|---|
 | „Vördr-Leitstelle“ bzw. „Vördr hub“ (Systemsprache) | `binary_sensor.vordr_hub_online` (Diagnose), `sensor.vordr_hub_hosts_online`, `_hosts_with_problem`, `_hosts_with_updates`, `_hosts_with_security_updates`, `_hosts_needing_reboot`, `_pending_approvals`, `_connection` (Diagnose) |
 | „Vördr Home Assistant“ | `sensor.vordr_ha_updates_ready` „Updates bereit“: Updates von Home Assistant selbst, die die Regeln von Vördr jetzt durchlassen; `sensor.vordr_ha_updates_last_run` „Letzter Lauf“: was Vördr zuletzt installiert hat und wie es endete; `switch.vordr_ha_updates_paused` „Home-Assistant-Updates pausieren“. Nichts wird installiert, bevor es eingeschaltet ist (siehe unten) |
-| „Vördr <node>“ je Host | `binary_sensor.vordr_<id>_online`, `_problem`, `_reboot_required`; `sensor.vordr_<id>_last_report`, `_last_run`; mit Paketquelle `update.vordr_<id>_system`, `sensor.vordr_<id>_pending_updates`, `_security_updates`; Knöpfe je nach Fähigkeit (`_check`, `_install_security`, `_reboot`, `_install_app_<app>`); `update.vordr_<id>_agent` für den Agenten, wo die Leitstelle Agent-Releases ausgibt; mit `packages.containers` `update.vordr_<id>_containers` „Container-Images“, gemeldet; installiert nur, wenn agent.yaml Compose-Dienste erlaubt (`image:<projekt>/<dienst>` in `install.allowed_scopes`), und dann nur den Neubau ihres Tags (einen Dienst allein per Aktion `vordr.update_image`); „an“ nur, solange dieser Installieren-Knopf etwas nähme, ein neuerer Tag oder ein nicht erlaubter Dienst lässt sie also aus; `sensor.vordr_<id>_outdated_images` „Veraltete Images“ zählt jedes veraltete Image, auch die, die Handarbeit bleiben (Attribute `ready`, `installable`, `updates`); mit `Debian` oder `Alpine` in `osv.ecosystems` der Leitstelle auch bekannte Schwachstellen in den Images (Attribut `vulnerable`; „an“ nur, wenn ein neueres Image zum Installieren da ist, Schwachstellen allein schalten nicht an; die Zusammenfassung sagt je Image, ob ein neueres Image bereit ist; Meldungen zum Kernel des Images zählen nicht und stehen je Image als `kernel`); mit einem Agenten, der es misst, `sensor.vordr_<id>_free_<volume>` „Freier Platz …“ je Volume, `sensor.vordr_<id>_folder_<ordner>` „Ordner …“ je Ordner, den seine `agent.yaml` nennt, und `binary_sensor.vordr_<id>_storage` „Speicherplatz“, an, wenn davon etwas knapp oder über seiner Grenze ist |
+| „Vördr <node>“ je Host | `binary_sensor.vordr_<id>_online`, `_problem`, `_reboot_required`; `sensor.vordr_<id>_last_report`, `_last_run`; `_hardware` mit Hersteller, Modell, Prozessor und Arbeitsspeicher, wo der Agent sie lesen kann (nicht in einem Container); mit Paketquelle `update.vordr_<id>_system`, `sensor.vordr_<id>_pending_updates`, `_security_updates`; Knöpfe je nach Fähigkeit (`_check`, `_install_security`, `_reboot`, `_install_app_<app>`); `update.vordr_<id>_agent` für den Agenten, wo die Leitstelle Agent-Releases ausgibt; mit `packages.containers` `update.vordr_<id>_containers` „Container-Images“, gemeldet; installiert nur, wenn agent.yaml Compose-Dienste erlaubt (`image:<projekt>/<dienst>` in `install.allowed_scopes`), und dann nur den Neubau ihres Tags (einen Dienst allein per Aktion `vordr.update_image`); „an“ nur, solange dieser Installieren-Knopf etwas nähme, ein neuerer Tag oder ein nicht erlaubter Dienst lässt sie also aus; `sensor.vordr_<id>_outdated_images` „Veraltete Images“ zählt jedes veraltete Image, auch die, die Handarbeit bleiben (Attribute `ready`, `installable`, `updates`); mit `Debian` oder `Alpine` in `osv.ecosystems` der Leitstelle auch bekannte Schwachstellen in den Images (Attribut `vulnerable`; „an“ nur, wenn ein neueres Image zum Installieren da ist, Schwachstellen allein schalten nicht an; die Zusammenfassung sagt je Image, ob ein neueres Image bereit ist; Meldungen zum Kernel des Images zählen nicht und stehen je Image als `kernel`); mit einem Agenten, der es misst, `sensor.vordr_<id>_free_<volume>` „Freier Platz …“ je Volume, `sensor.vordr_<id>_folder_<ordner>` „Ordner …“ je Ordner, den seine `agent.yaml` nennt, und `binary_sensor.vordr_<id>_storage` „Speicherplatz“, an, wenn davon etwas knapp oder über seiner Grenze ist |
 
 Diagnose- und Konfigurations-Entitäten haben auf der Geräteseite eigene Abschnitte und fehlen in automatisch erzeugten
 Dashboards ([ADR-0202](../docs/adr/0202-entities-carry-a-category-by-their-role.md)). Diagnose sind „Verbunden“,
-„Letzte Meldung“, „Letztes Backup“, freier Platz und Ordnergrössen eines Hosts sowie „Leitstelle“, „Verbindung“ und
+„Letzte Meldung“, „Hardware“, „Letztes Backup“, freier Platz und Ordnergrössen eines Hosts sowie „Leitstelle“, „Verbindung“ und
 „Schwachstellendaten“ der Leitstelle. Konfiguration sind „Jetzt prüfen“, das Update „Agent“ und „Home-Assistant-Updates pausieren“. Wer eine
 davon auf einem Dashboard sehen will, nimmt sie in ein eigenes Dashboard auf.
 
@@ -117,11 +117,23 @@ Host wurde geprüft und hat nichts zu aktualisieren, z. B. als Template-Bedingun
   reichte, die alten Dateien zu löschen. „Beheben“ gibt es nicht: Vördr löscht nichts. Sie sind kein Update-Problem,
   `vordr_problem` kommt für sie also nicht; eine Automation nimmt `binary_sensor.vordr_<id>_storage`, dessen Attribut
   `problems` jedes Volume und jeden Ordner nennt
-  ([ADR-0237](../docs/adr/0237-the-agent-reports-free-space-and-the-size-of-watched-folders.md)).- Verwundbare Pakete, die ein Auffrischen der Abhängigkeiten eines Orts auf eine behobene Version heben kann, machen
+  ([ADR-0237](../docs/adr/0237-the-agent-reports-free-space-and-the-size-of-watched-folders.md)).
+- `sensor.vordr_<id>_software_not_running` zählt die Container und genannten Dienste eines Hosts, die laufen sollten und
+  es nicht tun oder deren Zustandsprüfung fehlschlägt, bei einem Host, dessen `agent.yaml` einen Abschnitt `software` hat
+  ([ADR-0288](../docs/adr/0288-hosts-report-which-containers-and-named-services-run.md)). Das Attribut `software` führt alle
+  auf, `not_running` nennt die ausgefallenen; beide bleiben aus der Historie. Er ist unbekannt, nicht null, wenn sich
+  etwas nicht lesen liess. Einen Reparaturhinweis und `vordr_problem` gibt es nur mit `software.problem: true` in der
+  `agent.yaml`.
+- Verwundbare Pakete, die ein Auffrischen der Abhängigkeiten eines Orts auf eine behobene Version heben kann, machen
   ihren Reparaturhinweis behebbar: „Beheben“ startet dieses Auffrischen, wie der Dienst `vordr.refresh_dependencies`
   es täte, für den Ort, den der Dialog nennt. Funde an einem anderen Ort bringen den Hinweis für diesen Ort zurück;
   Funde, die einen anderen Weg brauchen, bleiben in einem Hinweis, der sie nennt
   ([ADR-0211](../docs/adr/0211-the-repair-of-vulnerable-packages-refreshes-dependencies.md)).
+- Ein Update von pip- oder npm-Paketen, das bekannte Schwachstellen bringt, die der Host noch nicht hat, keine schlimmer
+  als die vorhandenen, bekommt einen eigenen Reparaturhinweis: Er vergleicht beide Seiten, und „Trotzdem installieren“
+  installiert genau das. Nur für die Orte, die `packages.weigh_findings` in der `agent.yaml` nennt; überall sonst stoppt
+  ein solches Update
+  ([ADR-0292](../docs/adr/0292-an-updates-vulnerabilities-are-weighed-against-the-installed-ones.md)).
 - Ein Host, der an der Leitstelle auf Freigabe wartet, steht als Reparaturhinweis (eine Warnung) mit dem Fingerprint,
   den die Leitstelle gesehen hat, und dem Befehl für die Leitstelle, `vordr-hub approve <node> --fingerprint <fp>`.
   Zuerst den Fingerprint mit `vordr-agent identity` auf dem Host vergleichen. Der Hinweis verschwindet, sobald der Host

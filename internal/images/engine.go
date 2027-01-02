@@ -115,12 +115,19 @@ var (
 	imageID     = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
 )
 
+// present: there is a socket to ask; an engine behind a proxy is always asked.
+func (e Engine) present() bool {
+	if e.Base != "" {
+		return true
+	}
+	fi, err := os.Stat(e.Socket)
+	return err == nil && fi.Mode()&os.ModeSocket != 0
+}
+
 // Running lists the images of the running containers. code says why the list is missing or incomplete.
 func (e Engine) Running(ctx context.Context) ([]Running, string) {
-	if e.Base == "" {
-		if fi, err := os.Stat(e.Socket); err != nil || fi.Mode()&os.ModeSocket == 0 {
-			return nil, CodeNoEngine
-		}
+	if !e.present() {
+		return nil, CodeNoEngine
 	}
 	var list []listedContainer
 	if e.get(ctx, "/containers/json", &list) != engineOK { // running ones only: the engine's default

@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Final
 
 DOMAIN: Final = "vordr"
-VERSION: Final = "0.70.0"  # keep in step with manifest.json
+VERSION: Final = "0.73.0"  # keep in step with manifest.json
 
 CONF_URL: Final = "url"
 CONF_NAME: Final = "name"
@@ -32,6 +32,7 @@ REASONS: Final = (
     "malicious_package",  # an installed pip/npm package is malware according to OSV
     "vulnerable_package",  # an installed pip/npm package has a known vulnerability
     "view_too_large",  # what the host reports is more than the hub passes on (ADR-0278)
+    "software_not_running",  # a container or service is down, and agent.yaml calls that a problem (ADR-0288)
 )
 REASON_REBOOT_PENDING: Final = "reboot_pending"  # a reboot needed for longer than the hub's limit (ADR-0014)
 
@@ -76,6 +77,7 @@ CODES: Final = (
     "precheck_would_remove_packages",
     "precheck_version_flagged",
     "precheck_version_too_new",
+    "precheck_decision_needed",  # new vulnerabilities, none worse than installed: a person decides (ADR-0292)
     "precheck_vetting_unavailable",
     "precheck_not_from_registry",
     "precheck_writable_by_others",  # another account can change what a pip/npm update would start (ADR-0282)

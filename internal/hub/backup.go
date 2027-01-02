@@ -36,13 +36,14 @@ type BackupConfig struct {
 	MaxAgeHours int    `yaml:"max_age_hours"` // default 26: a daily backup plus slack
 	// Guests maps every host that may install to its PBS backup group - or says why it has none.
 	Guests []BackupGuest `yaml:"guests"`
-	// BeforeInstall: every guest of the hypervisor (group vm/<id> or ct/<id>) gets a fresh backup right before it
-	// installs, made by the hypervisor's agent (ADR-0096). The age check stays for host/ groups. Without it the age
+	// BeforeInstall: every guest of a hypervisor (group vm/<id> or ct/<id>) gets a fresh backup right before it
+	// installs, made by its hypervisor's agent (ADR-0096). The age check stays for host/ groups. Without it the age
 	// check is the only rule.
 	BeforeInstall *BeforeInstall `yaml:"before_install"`
 }
 
-// BeforeInstall names the agent that makes the backups: the hypervisor's, with guest_backup in its agent.yaml.
+// BeforeInstall names the agent that makes the backups: the hypervisor's, with guest_backup in its agent.yaml. It is
+// the hypervisor of every guest whose entry names no other one (ADR-0293).
 type BeforeInstall struct {
 	Hypervisor string `yaml:"hypervisor"`
 }
@@ -55,6 +56,8 @@ type BackupGuest struct {
 	// ConfigBackup: an appliance behind a proxy agent (ADR-0089). Its proxy exports the configuration and reports when
 	// (ADR-0090); the age check takes that time instead of asking PBS. The hub never sees the backup itself.
 	ConfigBackup bool `yaml:"config_backup"`
+	// Hypervisor: the node this vm/ or ct/ guest runs on, when that is not before_install.hypervisor (ADR-0293).
+	Hypervisor string `yaml:"hypervisor"`
 }
 
 // kinds counts how many of group, without and config_backup the entry gives.
@@ -130,16 +133,34 @@ func (b *BackupConfig) check(readable func(string) bool) []string {
 		case g.Group != "" && !backupGroupPattern.MatchString(g.Group):
 			add("guests[%d].group: %q is not a PBS group (vm/<id>, ct/<id>, host/<name>)", i, g.Group)
 		}
+		if g.Hypervisor == "" {
+			continue
+		}
+		switch {
+		case !nodePattern.MatchString(g.Hypervisor):
+			add("guests[%d].hypervisor: %q is not a node name (the hypervisor's agent)", i, g.Hypervisor)
+		case b.BeforeInstall == nil:
+			add("guests[%d].hypervisor: has no effect without before_install", i)
+		case !freshGroup(g.Group):
+			add("guests[%d].hypervisor: only a guest with a vm/ or ct/ group is backed up by a hypervisor", i)
+		case b.isGuest(g.Hypervisor):
+			add("guests[%d].hypervisor: %s is a guest itself; give it a host/ group or without", i, g.Hypervisor)
+		}
 	}
 	if bi := b.BeforeInstall; bi != nil {
 		switch {
 		case !nodePattern.MatchString(bi.Hypervisor):
 			add("before_install.hypervisor: %q is not a node name (the hypervisor's agent)", bi.Hypervisor)
-		case slices.ContainsFunc(b.Guests, func(g BackupGuest) bool { return g.Node == bi.Hypervisor && freshGroup(g.Group) }):
+		case b.isGuest(bi.Hypervisor):
 			add("before_install.hypervisor: %s would back up itself as a guest; give it a host/ group or without", bi.Hypervisor)
 		}
 	}
 	return issues
+}
+
+// isGuest: node is a guest some hypervisor backs up, so it cannot be the hypervisor that makes backups.
+func (b *BackupConfig) isGuest(node string) bool {
+	return slices.ContainsFunc(b.Guests, func(g BackupGuest) bool { return g.Node == node && freshGroup(g.Group) })
 }
 
 // freshGroup: a group vzdump makes, so the hypervisor's agent can back it up before an install (ADR-0096).
@@ -268,10 +289,14 @@ func (b *Backups) FreshFor(node string) string {
 	return ""
 }
 
-// Hypervisor is the node whose agent makes the backups before installs; "" without before_install.
-func (b *Backups) Hypervisor() string {
-	if b.cfg.BeforeInstall == nil {
+// HypervisorFor is the node whose agent backs node up before its installs: the one its entry names, otherwise
+// before_install's (ADR-0293); "" when node gets no fresh backup (FreshFor).
+func (b *Backups) HypervisorFor(node string) string {
+	if b.FreshFor(node) == "" {
 		return ""
+	}
+	if hv := b.guest(node).Hypervisor; hv != "" {
+		return hv
 	}
 	return b.cfg.BeforeInstall.Hypervisor
 }
@@ -321,10 +346,7 @@ func (b *Backups) View(node string, now time.Time, configAt *time.Time) *wire.Ba
 		}
 		return v
 	}
-	v.Group = guest.Group
-	if b.FreshFor(node) != "" {
-		v.BeforeInstall = b.cfg.BeforeInstall.Hypervisor
-	}
+	v.Group, v.BeforeInstall = guest.Group, b.HypervisorFor(node)
 	if t, ok := b.last[guest.Group]; ok {
 		v.Last = &t
 	}

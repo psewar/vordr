@@ -17,11 +17,11 @@ import (
 
 	"github.com/psewar/vordr/internal/policy"
 	"github.com/psewar/vordr/internal/protocol"
+	"github.com/psewar/vordr/internal/software"
 )
 
 // pfsense speaks for a pfSense firewall through the forced command of its SSH key (deploy/pfsense, ADR-0093) and the
-// system's OpenSSH client (ADR-0094). Whatever this driver sends, the firewall runs only that command; the driver
-// uses two of its calls: version and backup.
+// system's OpenSSH client (ADR-0094). Whatever this driver sends, the firewall runs only that command.
 type pfsense struct {
 	user, host, port string
 	hostKey          string // "<type> <base64>", pinned in agent.yaml
@@ -240,6 +240,73 @@ func (p *pfsense) Backup(ctx context.Context) ([]byte, string, Result) {
 		return nil, "", Result{protocol.CodeFailedConfigBackup, fmt.Sprintf("the export is no pfSense config.xml (%d bytes)", len(out))}
 	}
 	return out, ".xml", Result{}
+}
+
+// servicesMaxAge: a list the root job has not renewed for so long says nothing about now. It renews it every few minutes,
+// but not while it installs an update.
+const servicesMaxAge = 15 * time.Minute
+
+// Services reads the firewall's own list of services, which the root job writes down (ADR-0290). A list that is missing,
+// old, incomplete or could not be read is refused: it must not pass for a firewall without services.
+func (p *pfsense) Services(ctx context.Context) ([]software.Entry, Result) {
+	out, res := p.call(ctx, "services")
+	if !res.OK() {
+		return nil, res
+	}
+	unread := func(format string, a ...any) ([]software.Entry, Result) {
+		return nil, Result{protocol.CodeRejectedUnsupported, fmt.Sprintf(format, a...)}
+	}
+	kv := keyValues(out)
+	if kv["services_checked_at"] == "never" {
+		return unread("the root job has not listed the services yet, or is older than this agent")
+	}
+	checked, err := strconv.ParseInt(kv["services_checked_at"], 10, 64)
+	if err != nil {
+		return unread("the list of services names no time")
+	}
+	answered, err := strconv.ParseInt(kv["answered_at"], 10, 64)
+	if err != nil {
+		return unread("the answer names no time")
+	}
+	if answered-checked > int64(servicesMaxAge/time.Second) {
+		return unread("the list of services is older than %s: the root job does not renew it", servicesMaxAge)
+	}
+	if rc := kv["services_error"]; rc != "" {
+		return unread("the firewall could not list its services: php ended %s", rc)
+	}
+	lines := keyLines(out, "service")
+	entries := make([]software.Entry, 0, len(lines))
+	for i, line := range lines {
+		f := strings.SplitN(line, " ", 4)
+		if len(f) < 3 || f[0] == "" {
+			return unread("service line %d is not <name> <state> <start> <description>", i+1)
+		}
+		e := software.Entry{Name: f[0]}
+		switch f[1] {
+		case "running":
+			e.State = software.StateRunning
+		case "stopped":
+			e.State = software.StateStopped
+		default:
+			return unread("service line %d has a state the root job does not write", i+1)
+		}
+		switch f[2] {
+		case "auto":
+			e.Start = software.StartAuto
+		case "unknown":
+			e.Start = software.StartUnknown
+		default:
+			return unread("service line %d has a start the root job does not write", i+1)
+		}
+		if len(f) == 4 && f[3] != e.Name {
+			e.Description = f[3]
+		}
+		entries = append(entries, e)
+	}
+	if count := kv["services_count"]; count != strconv.Itoa(len(lines)) {
+		return unread("the root job counts %q services but names %d", count, len(lines))
+	}
+	return entries, Result{}
 }
 
 // call runs one call of the forced command over one connection, ssh's own (ADR-0206). ssh compares the device's host

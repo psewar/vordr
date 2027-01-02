@@ -106,7 +106,7 @@ func TestMatches(t *testing.T) {
 		want       bool
 	}{{"Shop", "shop", true}, {"Shop", "shops", false}, {"shop*", "Shop.Web", true}, {"*web", "Shop.Web", true},
 		{"s*p*b", "Shop.Web", true}, {"ab*ba", "aba", false}, {"*x*", "Shop", false}, {"*", "", true}} {
-		if got := matches(c.pattern, c.s); got != c.want {
+		if got := Match(c.pattern, c.s); got != c.want {
 			t.Errorf("%q %q: %v", c.pattern, c.s, got)
 		}
 	}

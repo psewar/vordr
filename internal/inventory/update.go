@@ -39,6 +39,10 @@ import (
 // Vetter asks the hub about a plan; ok is false when no valid answer came.
 type Vetter func(ctx context.Context, eco versions.Ecosystem, plan []protocol.VetPackage) (protocol.Vet, bool)
 
+// Weigher is a Vetter that also has the hub weigh the plan's findings against those installed (ADR-0292); gone: what the
+// update takes away.
+type Weigher func(ctx context.Context, eco versions.Ecosystem, plan, gone []protocol.VetPackage) (protocol.Vet, bool)
+
 // Updater updates the packages of one location.
 type Updater struct {
 	Exec    CommandRunner
@@ -48,6 +52,9 @@ type Updater struct {
 	Scripts bool // npm: allow install scripts
 	Sdist   bool // pip: allow source distributions
 	Vet     Vetter
+	// Weigh asks instead of Vet about an update's plan where the policy lets the hub weigh its findings. nil: one
+	// flagged entry stops the update.
+	Weigh   Weigher
 	TempDir string // for the plan; default os.TempDir()
 	// SecurityAge and SecurityFix (ADR-0111): the packages the hub named in the job as fixes of an OSV advisory take
 	// their target at SecurityAge (min_age_days_security); every other entry of the plan keeps MinAge.
@@ -261,7 +268,7 @@ func (u *Updater) updateTargets(ctx context.Context, loc Location, targets []tar
 	if before == nil { // Plan: show what would be installed, change nothing
 		return UpdateResult{Code: protocol.CodeOK, Changed: changes(targets), Plan: plan}
 	}
-	if res := u.vet(ctx, loc.Ecosystem, plan); res.Code != "" {
+	if res := u.vet(ctx, loc.Ecosystem, plan, p.gone(targets, plan)); res.Code != "" {
 		return res
 	}
 	if err := before(); err != nil {
@@ -299,25 +306,55 @@ func plannedEntry(eco versions.Ecosystem, e protocol.VetPackage) bool {
 		e.Version == strings.TrimSpace(e.Version) && protocol.PlainText(e.Version) && versions.Valid(eco, e.Version)
 }
 
-// vet has the hub vouch for the plan, entry by entry.
-func (u *Updater) vet(ctx context.Context, eco versions.Ecosystem, plan []protocol.VetPackage) UpdateResult {
-	v, res := u.vetAnswer(ctx, eco, plan)
+// vet has the hub vouch for the plan, entry by entry. A plan with known vulnerabilities passes only where the policy
+// lets the hub weigh them (Weigh), and only on a verdict that says so; malware never does.
+func (u *Updater) vet(ctx context.Context, eco versions.Ecosystem, plan, gone []protocol.VetPackage) UpdateResult {
+	ask := u.Vet
+	if u.Weigh != nil {
+		ask = func(ctx context.Context, eco versions.Ecosystem, plan []protocol.VetPackage) (protocol.Vet, bool) {
+			return u.Weigh(ctx, eco, plan, gone)
+		}
+	}
+	v, res := answerOf(ctx, ask, eco, plan)
 	if res.Code != "" {
 		return res
 	}
-	if flagged := flaggedIn(v); len(flagged) > 0 {
-		return refused(protocol.CodePrecheckVersionFlagged, "%s", strings.Join(flagged, "; "))
+	flagged := strings.Join(flaggedIn(v), "; ")
+	if flagged == "" {
+		return UpdateResult{}
 	}
-	return UpdateResult{}
+	malicious := slices.ContainsFunc(v.Packages, func(p protocol.VetPackage) bool { return p.Malicious })
+	if u.Weigh == nil || v.Weighed == nil || malicious {
+		return refused(protocol.CodePrecheckVersionFlagged, "%s", flagged)
+	}
+	found := strings.Join(v.Weighed.New, "; ")
+	switch v.Weighed.Verdict {
+	case protocol.VerdictNoWorse, protocol.VerdictAccepted:
+		if u.Logf != nil {
+			u.Logf("the plan has known vulnerabilities, weighed by the hub (ADR-0292): %s: %s", v.Weighed.Verdict, flagged)
+		}
+		return UpdateResult{}
+	case protocol.VerdictDecide:
+		return refused(protocol.CodePrecheckDecisionNeeded, "new, none worse than installed: %s", found)
+	case protocol.VerdictWorse:
+		return refused(protocol.CodePrecheckVersionFlagged, "worse than installed: %s", found)
+	}
+	return refused(protocol.CodePrecheckVersionFlagged, "%s", flagged) // a verdict this agent does not know
 }
 
 // vetAnswer asks the hub about entries and takes only a valid answer that covers each of them.
 func (u *Updater) vetAnswer(ctx context.Context, eco versions.Ecosystem, entries []protocol.VetPackage) (protocol.Vet,
 	UpdateResult) {
-	if u.Vet == nil {
+	return answerOf(ctx, u.Vet, eco, entries)
+}
+
+// answerOf is vetAnswer for whoever asks the hub.
+func answerOf(ctx context.Context, ask Vetter, eco versions.Ecosystem, entries []protocol.VetPackage) (protocol.Vet,
+	UpdateResult) {
+	if ask == nil {
 		return protocol.Vet{}, refused(protocol.CodePrecheckVettingUnavailable, "no hub to ask about the packages")
 	}
-	v, ok := u.Vet(ctx, eco, entries)
+	v, ok := ask(ctx, eco, entries)
 	switch {
 	case !ok:
 		return v, refused(protocol.CodePrecheckVettingUnavailable, "the hub gave no valid answer about the plan")
@@ -373,6 +410,8 @@ type planner interface {
 	plan(ctx context.Context, targets []target) ([]protocol.VetPackage, UpdateResult)
 	install(ctx context.Context, targets []target, plan []protocol.VetPackage) ([]byte, UpdateResult)
 	check(ctx context.Context) (string, bool)
+	// gone: the installed versions the plan just made takes away.
+	gone(targets []target, plan []protocol.VetPackage) []protocol.VetPackage
 }
 
 func tail(b []byte) string {
@@ -468,6 +507,21 @@ func (p *pipPlanner) plan(ctx context.Context, targets []target) ([]protocol.Vet
 	return plan, UpdateResult{}
 }
 
+// gone: an environment holds one version of a package, so each entry of the plan replaces the one there.
+func (p *pipPlanner) gone(_ []target, plan []protocol.VetPackage) []protocol.VetPackage {
+	to := map[string]string{}
+	for _, e := range plan {
+		to[versions.NormalizeName(versions.PyPI, e.Name)] = e.Version
+	}
+	var out []protocol.VetPackage
+	for _, pkg := range p.loc.Packages {
+		if v, ok := to[versions.NormalizeName(versions.PyPI, pkg.Name)]; ok && v != pkg.Version {
+			out = append(out, protocol.VetPackage{Name: pkg.Name, Version: pkg.Version})
+		}
+	}
+	return out
+}
+
 func (p *pipPlanner) install(ctx context.Context, _ []target, plan []protocol.VetPackage) ([]byte, UpdateResult) {
 	// What pip check reports now was there before this run; verify counts only what comes on top (ADR-0231). A
 	// check that did not run leaves nothing known, so every later line counts.
@@ -542,6 +596,8 @@ type npmPlanner struct {
 	// flagged: in a refresh of fixes, the installed copies with findings; only releases that take their place may be
 	// as young as the shorter age (replacing).
 	flagged map[[2]string]bool
+	// before and after: the lock entries of an update's plan, for gone.
+	before, after map[string]protocol.VetPackage
 }
 
 // newNpmPlanner: npm resolves with --before the minimum age - or the shorter one when a fix is in the plan; then
@@ -770,7 +826,37 @@ func (n *npmPlanner) plan(ctx context.Context, targets []target) ([]protocol.Vet
 	if res := n.checkPlanAges(ctx, plan, n.short); res.Code != "" {
 		return nil, res
 	}
+	n.before, n.after = before, after
 	return plan, UpdateResult{}
+}
+
+// gone: what the lock before has that the one after has not. Of a global location the plan resolves only the packages
+// it updates, so only they and what came with them can go.
+func (n *npmPlanner) gone(targets []target, _ []protocol.VetPackage) []protocol.VetPackage {
+	stays := map[[2]string]bool{}
+	for _, e := range n.after {
+		stays[[2]string{e.Name, e.Version}] = true
+	}
+	if n.loc.Kind == KindNpmGlobal {
+		updated := map[string]bool{}
+		for _, t := range targets {
+			updated[t.name] = true
+		}
+		for _, p := range n.loc.Packages {
+			if !updated[p.Name] && !updated[p.Via] {
+				stays[[2]string{p.Name, p.Version}] = true
+			}
+		}
+	}
+	var out []protocol.VetPackage
+	for _, e := range n.before {
+		if k := [2]string{e.Name, e.Version}; !stays[k] {
+			stays[k] = true // once, in however many places
+			out = append(out, protocol.VetPackage{Name: e.Name, Version: e.Version})
+		}
+	}
+	slices.SortFunc(out, func(a, b protocol.VetPackage) int { return strings.Compare(a.Name+"@"+a.Version, b.Name+"@"+b.Version) })
+	return out
 }
 
 // installedEntries: every package a location reports, by name and version, as lock entries would list them.

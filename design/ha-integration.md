@@ -117,7 +117,7 @@ JSON messages over WebSocket, like the agent tunnel; `protocol: 1` in the hello.
 | Hub → client | `control_result` | `request_id`, `code`, `detail` once the host is done, after at most 8 min; `ok`, a result code of the job, or why the hub sent none, e.g. `role_forbids` below role `operate` |
 | both | `heartbeat` | every 30 s; 90 s of silence = connection dead |
 
-`HostView` is the transport-neutral version of the former MQTT state: device (name, model, agent version), `online`,
+`HostView` is the transport-neutral version of the former MQTT state: device (name, model, agent version, `hardware`), `online`,
 `problem` (reasons, next step), `pending`/`security`, `system` (installed, newest version or `null`), reboot need
 (`true`/`false`/`null` with reason, packages, answered signals), `last_report`, `last_run` and `capabilities` (which
 buttons there may be: verb announced **and** allowed by the policy). `security_findings`, absent until the hub has a
@@ -125,7 +125,9 @@ host's list and its security inventory, is the check of the one against the othe
 `counts` per status, the findings with status, product and remedy (without the evidence) and their KEV and EPSS marks
 where the hub has `kev:` or `epss:`, and the .NET runtimes with their assessment
 ([security-findings.md](security-findings.md) 6). `readings`, absent until the host sent some, is its
-last reading: `checked_at`, `volumes` and `folders`, each with its id, code and numbers in bytes (architecture.md 7.7).
+last reading: `checked_at`, `volumes` and `folders`, each with its id, code and numbers in bytes (architecture.md 7.7). `software`,
+absent for a host whose `agent.yaml` asks for none, is which containers and named services run: `read_at`, `kinds`,
+`unread`, `entries`, `cut`, `running_only` and `problem` (architecture.md 7.8).
 A client ignores fields it does not know. `null` may appear here – it is our protocol, and the integration turns it into
 `None`.
 
@@ -297,8 +299,11 @@ Off unless `hub.yaml` sets `ha_approves_hosts: true`; `check-config` names it ei
 | `update.vordr_<id>_system` | `UpdateEntity` | `latest_version = None` → **unknown**; `INSTALL` only with the capability; `in_progress`, progress |
 | `sensor.vordr_<id>_pending_updates`, `_security_updates` | `SensorEntity` | – |
 | `sensor.vordr_<id>_last_report` | `SensorEntity` (timestamp) | – |
+| `sensor.vordr_<id>_hardware` | `SensorEntity` | new, not from MQTT: the machine the host runs on, from `device.hardware` ([ADR-0291](../docs/adr/0291-the-hardware-of-a-host-is-one-sensor-in-home-assistant.md)) |
 | `sensor.vordr_<id>_last_run` | `SensorEntity` (enum) | – |
-| `binary_sensor.vordr_<id>_online`, `_problem`, `_reboot_required` | `BinarySensorEntity` | `None` → unknown without a template workaround. A PC that has announced that it sleeps (`power` in the host view, hub from 0.15.0) is not online and still not a problem; the integration does not show `power` as a state of its own yet || `sensor.vordr_<id>_free_<volume>`, `_folder_<folder>`, `binary_sensor.vordr_<id>_storage` | `SensorEntity` (data_size), `BinarySensorEntity` | new, not from MQTT: free space and watched folders ([ADR-0237](../docs/adr/0237-the-agent-reports-free-space-and-the-size-of-watched-folders.md)); one per entry of the host's readings, gone with it |
+| `binary_sensor.vordr_<id>_online`, `_problem`, `_reboot_required` | `BinarySensorEntity` | `None` → unknown without a template workaround. A PC that has announced that it sleeps (`power` in the host view, hub from 0.15.0) is not online and still not a problem; the integration does not show `power` as a state of its own yet |
+| `sensor.vordr_<id>_software_not_running` | `SensorEntity` | new, not from MQTT: how many containers and named services are down, with the whole list as an attribute ([ADR-0288](../docs/adr/0288-hosts-report-which-containers-and-named-services-run.md)); no entity per container, because these come and go. A repair and `vordr_problem` only where the host's `agent.yaml` calls it a problem (`software_not_running`); the text names the first five |
+| `sensor.vordr_<id>_free_<volume>`, `_folder_<folder>`, `binary_sensor.vordr_<id>_storage` | `SensorEntity` (data_size), `BinarySensorEntity` | new, not from MQTT: free space and watched folders ([ADR-0237](../docs/adr/0237-the-agent-reports-free-space-and-the-size-of-watched-folders.md)); one per entry of the host's readings, gone with it |
 | `button.vordr_<id>_check`, `_install_security`, `_reboot` | `ButtonEntity` | command authenticated through the own connection |
 | `sensor.vordr_hub_*`, `binary_sensor.vordr_hub_online` | hub device | – |
 
@@ -416,6 +421,14 @@ Off unless `hub.yaml` sets `ha_approves_hosts: true`; `check-config` names it ei
   - the problem sensor's `next_step` and `vordr_problem` keep the `vulnerable_package` text; without `reach` (an older
     hub), without the capability, or with another reason besides `vulnerable_package`, the repair keeps its text
     without a fix.
+- **Deciding on an update with new vulnerabilities:** `decide_<node>:<id>`, text `accept_findings`, one for each entry of
+  `packages.decisions` in the host view
+  ([ADR-0292](../docs/adr/0292-an-updates-vulnerabilities-are-weighed-against-the-installed-ones.md)):
+  - its dialog names the update, the vulnerabilities installed now and the worst of them, how many the update closes,
+    and the new ones with rating and EPSS score, five at most, with their number;
+  - "Install anyway" sends `accept_findings:<id>`, without a reason; on confirming it is checked again (connection,
+    host, the same decision), and the hub's refusals have the texts of the stale repair;
+  - it stands beside the repair of the host's problem and goes once the hub no longer names the decision.
 - **A problem repair is made again when a run ends:** Home Assistant removes a repair once its fix dialog is
   confirmed. When a host's run reaches a final state, `problem_<node>` is made again from the host's state, so a
   problem the run did not end has its repair back, with its fix where one applies (ADR-0211).
@@ -663,7 +676,7 @@ and `Explainer`, which asks; the coordinator hands it every run that ended.
   removes the item's options; the other items' options stay.
 - **Which runs:** the result codes in `EXPLAINED`, failures whose log carries the cause. Never `ok`, a refusal
   (`rejected_*`), a decision of Vördr's rules (`precheck_version_flagged`, `precheck_version_too_new`,
-  `precheck_vetting_unavailable`, `precheck_not_from_registry`) or a security signal (`precheck_hash_mismatch`,
+  `precheck_decision_needed`, `precheck_vetting_unavailable`, `precheck_not_from_registry`) or a security signal (`precheck_hash_mismatch`,
   `precheck_writable_by_others`, `failed_target_tls`, `failed_target_hostkey`). A test keeps every code in one of the
   two sets.
 - **Steps:**

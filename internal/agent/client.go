@@ -73,6 +73,9 @@ type Client struct {
 	// Readings measures free space and the folders of agent.yaml; sent after each check that reached the hub, to a hub
 	// that announced wire.FeatureReadings (ADR-0237). nil: a proxy instance, or a system that is not read.
 	Readings func(ctx context.Context) readings.Readings
+	// Software: which containers and named services run; sent when that changed and after each check, to a hub that
+	// announced wire.FeatureSoftware (ADR-0288). nil: agent.yaml asks for none.
+	Software *Software
 	// Packages: pip/npm updates by button (packages.update); nil when agent.yaml allows none.
 	Packages *PackageUpdates
 	// Images: Compose services moved to the rebuild of their tag by button (image:<project>/<service> in
@@ -193,6 +196,9 @@ func (c *Client) Run(ctx context.Context) {
 	c.stateMu.Unlock()
 	c.settleJournal()
 	c.settleUpdate()
+	if c.Software != nil {
+		go c.watchSoftware(ctx)
+	}
 	backoff := backoffMin
 	for ctx.Err() == nil {
 		end := c.session(ctx)
@@ -422,9 +428,13 @@ func (c *Client) login(conn *wire.Conn, agentNonce []byte) (wire.Status, wire.Hu
 	if !slices.Contains(ch.Features, wire.FeatureLive) {
 		verbs = slices.DeleteFunc(verbs, func(v protocol.Verb) bool { return v == protocol.VerbControl })
 	}
+	host := c.Facts
+	if !slices.Contains(ch.Features, wire.FeatureHardware) {
+		host.Hardware = facts.Hardware{} // an older hub refuses a hello with it (ADR-0289)
+	}
 	hello := wire.Hello{T: wire.THello, Node: c.Cfg.Node, PublicKey: pub,
 		Signature: sign(wire.HelloSigned(ch.Nonce, c.Cfg.Node, pub)), AgentVersion: c.Version,
-		Facts: c.Facts, Verbs: verbs, Policy: Summary(c.Cfg, ch.Features...),
+		Facts: host, Verbs: verbs, Policy: Summary(c.Cfg, ch.Features...),
 		LastInstall: c.lastInstallAt()}
 	if hello.Policy.InstallBurst > 0 {
 		hello.NextInstall = c.nextInstallAt()
@@ -517,6 +527,9 @@ func (c *Client) checkLocked(ctx context.Context, out messageSender) {
 	}
 	if c.Readings != nil && c.hubAccepts(wire.FeatureReadings) {
 		c.startReadings()
+	}
+	if c.Software != nil && c.hubAccepts(wire.FeatureSoftware) {
+		c.sendSoftware(true)
 	}
 }
 
@@ -805,6 +818,13 @@ func (c *Client) sendNow(v any) error {
 		return errNoSession
 	}
 	return send(v)
+}
+
+// hasSession: there is an approved session now.
+func (c *Client) hasSession() bool {
+	c.stateMu.Lock()
+	defer c.stateMu.Unlock()
+	return c.send != nil
 }
 
 // Power tells the hub that this host is about to sleep or shut down (wire.PowerSleeping, wire.PowerShutdown), over

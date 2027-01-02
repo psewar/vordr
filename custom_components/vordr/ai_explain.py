@@ -120,6 +120,7 @@ NOT_EXPLAINED: Final = frozenset(
         "rejected_last_reboot_failed",
         # decided by Vördr's rules from data (OSV, minimum age, registry): an AI does not argue with a rule
         "precheck_version_flagged",
+        "precheck_decision_needed",
         "precheck_version_too_new",
         "precheck_vetting_unavailable",
         "precheck_not_from_registry",

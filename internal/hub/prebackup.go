@@ -27,7 +27,7 @@ const (
 	busyPauseMax = 6
 	// The hypervisor's agent, which makes the backup, cannot take it: one code for each state, so that the refusal
 	// says which one (ADR-0199).
-	// AdminBackupHostUnknown: before_install names a host the hub does not know.
+	// AdminBackupHostUnknown: hub.yaml names a hypervisor the hub does not know.
 	AdminBackupHostUnknown AdminCode = "backup_host_unknown"
 	// AdminBackupHostNotApproved: the hypervisor's agent is not approved.
 	AdminBackupHostNotApproved AdminCode = "backup_host_not_approved"
@@ -158,8 +158,8 @@ func (s *Server) stillWanted(node string, p *pendingInstall) protocol.Code {
 
 // freshBackup has the hypervisor back up group for node's install and returns when PBS has the backup; why says
 // what failed. The backup counts only when the hypervisor's agent reports it done and PBS has a backup of the group
-// from no earlier than the moment the hub asked for it. One backup at a time: the hypervisor's agent runs one job at
-// a time, and vzdump keeps one lock per host anyway. ready runs once the turn has come, before anything is backed
+// from no earlier than the moment the hub asked for it. One backup at a time, also with several hypervisors
+// (ADR-0293): an agent runs one job at a time, and vzdump keeps one lock per host anyway. ready runs once the turn has come, before anything is backed
 // up; a code from it ends the wait there (early), without a backup.
 func (s *Server) freshBackup(ctx context.Context, node, group, jobID string, ready func() protocol.Code) (time.Time,
 	string, protocol.Code) {
@@ -183,12 +183,12 @@ func (s *Server) freshBackup(ctx context.Context, node, group, jobID string, rea
 	return at, why, ""
 }
 
-// askBackup has the hypervisor back up group, waiting for a run of its own to end first; "" when its agent reports
+// askBackup has node's hypervisor back up group, waiting for a run of its own to end first; "" when its agent reports
 // the backup done. A busy refusal means a check of the hypervisor's own holds its agent's lock - the scheduled one,
 // or the inventory after a report - and ends by itself: the backup job is sent again, with pauses that grow from
 // IdlePoll to busyPauseMax times it, for up to BusyPatience (ADR-0147).
 func (s *Server) askBackup(ctx context.Context, group, node, jobID string) string {
-	hv := s.Backups.Hypervisor()
+	hv := s.Backups.HypervisorFor(node)
 	pause, until := s.IdlePoll, time.Now().Add(s.BusyPatience)
 	for {
 		if !s.waitIdle(ctx, hv) {

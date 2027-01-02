@@ -217,12 +217,14 @@ Pakete entfernen, Dienste neu starten, die die `agent.yaml` des Hosts nicht nenn
 
 | Nachricht | Inhalt |
 |---|---|
-| `hello` | Name, öffentlicher Schlüssel, Signatur über die Challenge (mit Kontext `vordr/hello/v1`, Nonce, Name und Schlüssel), Fakten (OS und Version, Architektur, Virtualisierung), Agent-Version, Verben, die diese Version kann, Kurzfassung der lokalen Richtlinie (daraus entstehen die passenden HA-Knöpfe) |
+| `hello` | Name, öffentlicher Schlüssel, Signatur über die Challenge (mit Kontext `vordr/hello/v1`, Nonce, Name und Schlüssel), Fakten (OS und Version, Architektur, Virtualisierung; an eine Leitstelle, deren Challenge `hardware` nennt, auch Hersteller, Modell, Prozessor und Arbeitsspeicher der Maschine, [ADR-0289](../docs/adr/0289-hosts-report-their-hardware-without-anything-that-identifies-the-device.md)), Agent-Version, Verben, die diese Version kann, Kurzfassung der lokalen Richtlinie (daraus entstehen die passenden HA-Knöpfe) |
 | `report` | Zustand je Quelle und App (7.2) mit Fakten wie `apt_version`, `install_mode`, `unattended_upgrades`, Neustartbedarf mit Grund (7.4) |
 | `job_status` | angenommen oder abgelehnt mit Code, Phase, Fortschritt, Ergebnis (7.3) |
 | `heartbeat` | lebt, alle 30 s. Der Hub antwortet mit einem Heartbeat; 90 s Stille heisst auf beiden Seiten: Verbindung tot |
 | `inventory` | Pakete von pip, pipx und npm je Ort (11.2), nach jeder Prüfung; nur an einen Hub, dessen `status` das Merkmal `inventory` nennt |
-| `system_inventory` | das Sicherheitsinventar eines Windows-Hosts – .NET-Runtimes und ihre Nutzung, OpenSSL-Bibliotheken, die Deinstallationsliste, die Pakete von winget ([security-findings.de.md](security-findings.de.md) 6) – nach jeder Prüfung, die den Hub erreicht hat, im Hintergrund gelesen; nur an einen Hub, dessen `status` das Merkmal `system_inventory` nennt || `readings` | freier Platz der Volumes und Grösse der Ordner, die `agent.yaml` nennt, je mit Code (7.7), nach jeder Prüfung, die den Hub erreicht hat, im Hintergrund gelesen; nur an einen Hub, dessen `status` das Merkmal `readings` nennt |
+| `system_inventory` | das Sicherheitsinventar eines Windows-Hosts – .NET-Runtimes und ihre Nutzung, OpenSSL-Bibliotheken, die Deinstallationsliste, die Pakete von winget ([security-findings.de.md](security-findings.de.md) 6) – nach jeder Prüfung, die den Hub erreicht hat, im Hintergrund gelesen; nur an einen Hub, dessen `status` das Merkmal `system_inventory` nennt |
+| `readings` | freier Platz der Volumes und Grösse der Ordner, die `agent.yaml` nennt, je mit Code (7.7), nach jeder Prüfung, die den Hub erreicht hat, im Hintergrund gelesen; nur an einen Hub, dessen `status` das Merkmal `readings` nennt |
+| `software` | welche Container und welche der Dienste, die `software` in der `agent.yaml` nennt, laufen (7.8), sobald sich das ändert und nach jeder Prüfung, die den Hub erreicht hat; nur an einen Hub, dessen `status` das Merkmal `software` nennt |
 | `events` | Windows-Ereignisse des Erkennungskatalogs, die Zahl der über dem Budget verworfenen und der Zustand jedes Kanals ([security-monitoring.de.md](security-monitoring.de.md) 2), alle 30 s; nur an eine Leitstelle, deren `status` das Merkmal `detection` nennt |
 | `live` | Auslastung, Arbeitsspeicher, Laufwerke und die Dienste, App Pools und Websites, die `live` in der `agent.yaml` nennt, alle 5 oder 15 s, nur solange das `watch` der Leitstelle (je 30 s) sagt, dass jemand zuschaut ([ADR-0256](../docs/adr/0256-a-host-shows-its-load-and-its-services-while-someone-watches.md)) |
 
@@ -232,11 +234,13 @@ schickt er nur an freigegebene Hosts und nur mit Verben, die der Agent im `hello
 
 **Merkmale der Leitstelle** (seit Leitstelle 0.18.0): Jeder `status` trägt `features`, die Nachrichtenarten, die diese
 Leitstelle über das Grundprotokoll hinaus annimmt (`inventory`, `vet`, `containers`, `image_contents`,
-`system_inventory`, `readings`). Was das `hello`
+`system_inventory`, `readings`, `software`). Was das `hello`
 darüber hinaus tragen darf, kündigt sie schon in der Challenge an, weil das Hello vor dem Status kommt: `ack` (10.2),
 `reboot_window` (10.2,
-[ADR-0187](../docs/adr/0187-the-agent-reports-its-reboot-window-and-home-assistant-says-when-a-reboot-can-run.md)) und
-`install_burst` (10.2, [ADR-0230](../docs/adr/0230-several-installs-in-a-row-one-comes-back-per-interval.md)). Eine
+[ADR-0187](../docs/adr/0187-the-agent-reports-its-reboot-window-and-home-assistant-says-when-a-reboot-can-run.md)),
+`install_burst` (10.2, [ADR-0230](../docs/adr/0230-several-installs-in-a-row-one-comes-back-per-interval.md)) und
+`hardware` (die Maschine unter den Fakten,
+[ADR-0289](../docs/adr/0289-hosts-report-their-hardware-without-anything-that-identifies-the-device.md)). Eine
 ältere Leitstelle trennt die Verbindung bei einer Nachricht, die sie nicht kennt, und lehnt ein Hello mit einem Feld
 ab, das sie nicht kennt. Der Agent schickt eine neuere Art oder ein neueres Feld deshalb nur, wenn die Leitstelle es
 genannt hat; er probiert nicht aus und liest es nicht aus einem Abbruch. So ist die Reihenfolge der Updates egal, die
@@ -250,8 +254,9 @@ Betriebsregel „Leitstelle vor Agent“ bleibt trotzdem.
 - Typ, Name, Schlüssel und Signatur sind die Identität. Ausserhalb ihrer Grenzen wird das Hello wie bisher mit
   `bad_hello` abgelehnt.
 - Jedes andere Feld nimmt sie ganz oder gar nicht. Eines ausserhalb seiner Grenze fällt weg, als hätte der Agent es
-  nicht gemeldet; ein Fakt wird zu `unknown`, wie von einem Agenten, der ihn nicht herausfinden konnte. Der Host
-  verbindet sich trotzdem. Beispiele: ein Fakt über 255 Bytes oder mit Steuerzeichen, mehr als 16 Verben, mehr als 64
+  nicht gemeldet; ein Fakt wird zu `unknown`, wie von einem Agenten, der ihn nicht herausfinden konnte, einer
+  zur Hardware wird leer. Der Host verbindet sich trotzdem. Beispiele: ein Fakt über 255 Bytes oder mit Steuerzeichen,
+  ein Arbeitsspeicher über 1 PiB, mehr als 16 Verben, mehr als 64
   Apps, mehr als 128 erlaubte Umfänge, ein App-Name mit einem Tabulator, ein Fenster `install.window`, das
   `check-config` ablehnen würde oder dessen Tage mehr als 64 Einträge haben (ein wiederholter Tag gilt, wie
   `check-config` ihn annimmt), ein Mindestabstand ausserhalb von 0 bis 168 Stunden, ein `burst` über 10, ein
@@ -296,13 +301,18 @@ Betriebsregel „Leitstelle vor Agent“ bleibt trotzdem.
   ([ADR-0216](../docs/adr/0216-findings-are-data-compared-with-the-inventory-never-a-path-to-act-on.md)): höchstens
   1 MiB, Format 1, jeder Text höchstens 4096 Bytes ohne Steuerzeichen, jede Liste höchstens 10 000 Einträge, jede Map
   1024, jede Zahl ab 0. Jedes Feld ist nach seiner Art begrenzt, also auch eines, das ein neuerer Agent hinzufügt.
-  Verworfen behält der Host sein letztes Inventar und seine Verbindung; `system_inventory_refused` nennt das Feld.- Auch `readings` werden ganz genommen oder ganz verworfen
+  Verworfen behält der Host sein letztes Inventar und seine Verbindung; `system_inventory_refused` nennt das Feld.
+- Auch `readings` werden ganz genommen oder ganz verworfen
   ([ADR-0237](../docs/adr/0237-the-agent-reports-free-space-and-the-size-of-watched-folders.md)): höchstens 64 KiB, 64
   Volumes und 32 Ordner, jede ID einmal, Pfade bis 1024 Bytes und Namen und Muster bis 255, ohne Steuerzeichen, jede Zahl
   ab 0. `check-config` lehnt einen Abschnitt `storage` ab, der darüber hinausführen könnte. Verworfen behält der Host
   seine letzten Messwerte und seine Verbindung; `readings_refused` nennt das Feld. Einen Abschnitt, den die Leitstelle
   nicht kennt, übergeht sie, damit ein neuerer Agent eine weitere Art von Wert ohne neue Nachricht und ohne neues
   Merkmal schicken kann.
+- Auch `software` wird ganz genommen oder ganz verworfen
+  ([ADR-0288](../docs/adr/0288-hosts-report-which-containers-and-named-services-run.md)): höchstens 128 KiB und 500
+  Einträge, Texte bis 1024 Bytes ohne Steuerzeichen. Was darüber hinausgeht, lässt der Agent weg, zuerst das, was läuft,
+  und sagt es (`cut`). `software_refused` nennt das Feld.
 - Schlüssel - Zustände, Codes, Phasen, Gründe, Namen von Fakten - sind durch ihre Zeichen begrenzt, nicht durch die
   Werte, die diese Leitstelle kennt. Text hat keine Steuerzeichen. Wo der Agent eine Liste selbst kappt (Orte, Pakete je
   Ort und je Image, die Pakete der Zusammenfassung eines Laufs), nimmt die Leitstelle genau diese Grenze. Das ADR nennt
@@ -392,7 +402,9 @@ Update:
 ```
 vordr-agent check [--no-refresh] | identity | check-config | hub-check | version
 vordr-agent packages [--plan <ort>[/<name>] | --plan-deps <ort>:<name>[,<name>…]]   # 11.2, 11.4
-vordr-agent inventory [--findings <datei>] [--root <ordner>]...   # nur Windows, security-findings.de.mdvordr-agent storage                                             # 7.7
+vordr-agent inventory [--findings <datei>] [--root <ordner>]...   # nur Windows, security-findings.de.md
+vordr-agent storage                                             # 7.7
+vordr-agent software                                            # 7.8
 vordr-agent run                                                 # der Dienst selbst
 vordr-agent install --hub <wss-url> --hub-key <base64> [--node <name>] [--ca-file <pfad>]
     [--operator-key <base64> [--backup-operator-key <base64>]] [--replace-config "<grund>"]   # nur Linux (10.1)
@@ -502,6 +514,7 @@ Ergebnisse (`problem` = setzt `binary_sensor.<node>_problem`):
 | `precheck_would_remove_packages` | der Probelauf würde Pakete entfernen, die kein Paket des Laufs ersetzt | von Hand entscheiden | ja |
 | `precheck_version_flagged` | pip/npm-Update (11.4): eine Version des Plans, auch eine Abhängigkeit, steht in den OSV-Daten (Schadsoftware oder Schwachstelle) | Eintrag ansehen; auf eine behobene Version warten | ja |
 | `precheck_version_too_new` | pip/npm-Update: eine Version des Plans ist jünger als `packages.min_age_days` | warten, bis sie alt genug ist | nein |
+| `precheck_decision_needed` | pip/npm-Update eines Orts in `packages.weigh_findings` (11.4): Der Plan bringt bekannte Schwachstellen, die der Ort nicht hat, keine schlimmer als die installierten; nichts wurde installiert | im Reparaturhinweis in Home Assistant vergleichen und entscheiden | ja |
 | `precheck_vetting_unavailable` | pip/npm-Update: die Leitstelle konnte den Plan nicht prüfen; das Detail nennt den Code der Leitstelle - `missing` oder `stale` (keine oder veraltete OSV-Daten), `no_running_update` oder `vet_out_of_bounds`: der Agent fragte mit einem Plan, den die Leitstelle nicht nimmt, was der Agent dieses Repositorys nie tut (6.2) - oder sagt, dass keine Antwort kam | `missing`, `stale`, keine Antwort: Schwachstellendaten der Leitstelle prüfen; `vet_out_of_bounds`: den Agenten des Hosts ansehen, seine Version und woher er stammt | ja |
 | `precheck_not_from_registry` | npm-Update: ein Eintrag des Plans kommt nicht aus der Registry (anderer Host, git, Datei; [ADR-0128](../docs/adr/0128-check-npm-tarball-origins-and-let-npm-12-fetch-them.md)); installiert wurde nichts | ansehen, wohin die Abhängigkeit zeigt; einen solchen Ort von Hand aktualisieren | ja |
 | `precheck_writable_by_others` | pip/npm-Update: ein anderes Konto als das, unter dem das Update läuft, und als die Administratoren des Hosts kann den Ort, ein Programm, das das Update startet, oder einen Ordner darüber ändern, oder der Agent konnte es nicht feststellen ([ADR-0282](../docs/adr/0282-a-package-update-starts-nothing-that-another-account-can-change.md)); gestartet wurde nichts | dieses Recht auf dem Host nehmen oder den Ort verlegen; oder ihn mit dem Grund in `packages.update_writable_by_others` nennen | ja |
@@ -643,6 +656,51 @@ vergessen wird.
 Nichts davon ist ein `problem` des Hosts: Ein Problem eines Kanarienvogels hält die Installs der späteren Ringe (10.3) und
 das Agent-Release (10.4) auf, und ein grosser Log-Ordner ist dafür kein Grund. Wo der Platz einen Install wirklich
 verhindert, endet der Lauf mit `precheck_disk_space` (7.3).
+### 7.8 Container und genannte Dienste
+
+Wo `agent.yaml` es unter `software` verlangt (9), meldet der Agent, welche Container und Dienste des Hosts laufen
+([ADR-0288](../docs/adr/0288-hosts-report-which-containers-and-named-services-run.md)): den jetzigen Zustand, keinen
+Verlauf.
+
+- **Container** (`containers: true`, Linux): alle, die die Engine hat, auch gestoppte, ausser denen eines einzelnen
+  `docker compose run`. Je Container der Name, Projekt und Dienst von Compose, die Image-Referenz, Zustand,
+  Zustandsprüfung, seit wann, und ob seine Restart-Regel ihn startet.
+- **Dienste** (`services`): Dienste von systemd, unter Windows Dienste nach Name oder Anzeigename. Je Dienst Name und
+  Beschreibung, Zustand, seit wann (Linux) und ob er mit dem Host startet. Unter Linux findet ein Muster mit `*` die
+  Units, die systemd geladen hat: die, die laufen, gescheitert sind oder mit dem Host starten. Ein ohne `*` genannter
+  Dienst, den der Host nicht hat, ist `missing`.
+- **Dienste eines Geräts** (`services` mit dem Treiber `pfsense`): die eigene Liste der Firewall, die sie dem
+  Stellvertreter gibt ([ADR-0290](../docs/adr/0290-a-firewall-lists-its-own-services-through-the-proxy-agent.md)):
+  Name, Beschreibung, ob der Dienst läuft und, wo die Firewall es sagt, ob er eingeschaltet ist. Der Agent schaut alle 5
+  Minuten nach. Eine Liste, die fehlt oder über 15 Minuten alt ist, ist `services_unreadable`.
+- **Nie gelesen:** Umgebung, Befehlszeile, Mounts, Ports, Netze und andere Labels.
+- **Wann:** Der Agent schaut alle 60 s nach, solange er mit einer Leitstelle verbunden ist, die die Meldungen nimmt. Eine
+  Änderung zählt, sobald zwei Blicke hintereinander übereinstimmen, jeder Eintrag für sich; ein Eintrag, bei dem das fünf
+  Blicke lang nicht vorkommt, wird gemeldet, wie er ist. Er schickt, wenn sich etwas geändert hat, und nach jeder Prüfung
+  die ganze Liste.
+- **Hinter dem Allowlist-Proxy**
+  ([ADR-0272](../docs/adr/0272-container-images-through-an-allowlist-proxy-read-from-the-list-alone.md))
+  sind nur laufende Container zu sehen, ohne Zustandsprüfung und Restart-Regel; die Meldung sagt es (`running_only`).
+
+| Zustand | Bedeutung |
+|---|---|
+| `running`, `starting`, `stopping`, `paused` | wie die Engine oder die Dienstverwaltung sagt |
+| `restarting` | von selbst beendet und wird wieder gestartet |
+| `exited`, `created`, `dead` | ein Container, der beendet ist, nie startete oder sich nicht entfernen liess |
+| `stopped`, `failed` | ein Dienst, der nicht läuft oder mit einem Fehler endete |
+| `completed` | hat seine Arbeit getan und endete ohne Fehler: ein `oneshot`-Dienst, ein Container mit Restart-Regel `on-failure` |
+| `skipped` | eine Bedingung der Unit ist auf diesem Host nicht erfüllt, darum hat systemd den Dienst nicht gestartet |
+| `missing` | `agent.yaml` nennt den Dienst, und der Host hat ihn nicht |
+| `unknown` | nichts davon |
+
+Ein Eintrag ist **ausgefallen** (`down`), wenn er von selbst startet und nicht läuft, wenn er `missing` ist oder wenn die
+Zustandsprüfung eines Containers `unhealthy` sagt. Eine Art, die sich nicht lesen liess, hat keine Einträge, sondern einen
+Grund in `unread`: `no_engine`, `engine_unreachable`, `services_unreadable`.
+
+Von sich aus ist nichts davon ein Problem des Hosts. Mit `software.problem: true` ist ein ausgefallener Eintrag eines, Code
+`software_not_running`, solange der Host verbunden ist. Wie jedes Problem eines Hosts im ersten Ring hält es dann die
+automatischen Installationen und Agent-Releases der späteren Ringe zurück (10.2, 10.4).
+
 ## 8. Home-Assistant-Entitäten
 
 Die Entitäten legt die Integration `custom_components/vordr` an, die sich als freigegebener Client über `/v1/ha` mit
@@ -673,13 +731,16 @@ Name „Vördr <node>“, Kennung `("vordr", "host:<node>")`, Hersteller „Vör
 | `sensor.vordr_<id>_pending_updates` | sensor | Ausstehende Updates | Anzahl; unbekannt, wenn die Prüfung scheiterte; die Attribute `packages` (Name, Versionen, `security`, `major`, `held`; höchstens 30, nicht im Recorder), `held_release` (7.5) und `held_packages` (11.1) nennen, was gehalten wird, `older_beside` (11.1), was kein Update mehr ändert | der letzte Bericht eine Paketquelle nennt |
 | `sensor.vordr_<id>_security_updates` | sensor | Sicherheitsupdates | Anzahl | wie oben |
 | `sensor.vordr_<id>_last_report` | sensor (timestamp) | Letzte Meldung | Zeitpunkt des letzten `report` | immer |
+| `sensor.vordr_<id>_hardware` | sensor | Hardware | Hersteller und Modell der Maschine, sonst ihr Prozessor; Attribute `vendor`, `model`, `cpu`, `memory` (Bytes), jedes nur, wenn bekannt ([ADR-0291](../docs/adr/0291-the-hardware-of-a-host-is-one-sensor-in-home-assistant.md)) | der Host meldet Hardware |
 | `binary_sensor.vordr_<id>_reboot_required` | binary_sensor | Neustart nötig | an/aus; **unbekannt**, wenn kein Signal antwortete (`checked` leer, z. B. ein Agent, der nicht jeden Prozess lesen kann, 7.4); Attribute `reason`, `packages`, `checked`, `services` | immer |
-| `binary_sensor.vordr_<id>_problem` | binary_sensor (problem) | Update-Problem | an bei `offline` (nach `offline_after_min`, Standard 10; nicht, solange der Host angekündigt hat, dass er schläft oder herunterfährt, siehe 11.1), Codes mit `problem` (7.3), `check_failed`, `stale`, `view_too_large` (12); Attribute `reason`, `reasons`, `next_step`, `check_failed_code` – Codes, die HA übersetzt (design/ha-integration.de.md, 6b) –, dazu `failed_install` (Auftrag, Umfang, Code, Zeiten, Auszug, Laufprotokoll), solange ein gescheiterter Install der Systempakete gemerkt ist (ADR-0124), nicht im Recorder | immer |
+| `binary_sensor.vordr_<id>_problem` | binary_sensor (problem) | Update-Problem | an bei `offline` (nach `offline_after_min`, Standard 10; nicht, solange der Host angekündigt hat, dass er schläft oder herunterfährt, siehe 11.1), Codes mit `problem` (7.3), `check_failed`, `stale`, `view_too_large` (12), `software_not_running` (7.8); Attribute `reason`, `reasons`, `next_step`, `check_failed_code` – Codes, die HA übersetzt (design/ha-integration.de.md, 6b) –, dazu `failed_install` (Auftrag, Umfang, Code, Zeiten, Auszug, Laufprotokoll), solange ein gescheiterter Install der Systempakete gemerkt ist (ADR-0124), nicht im Recorder | immer |
 | `binary_sensor.vordr_<id>_online` | binary_sensor (connectivity) | Verbunden | Tunnel steht (sofort, ohne Karenz) | immer |
 | `sensor.vordr_<id>_malicious_packages` | sensor | Schädliche Pakete | installierte pip/npm-Pakete, die OSV als Schadsoftware führt; Attribut `findings` (11.2) | der Agent schickt einen Paketbestand |
 | `sensor.vordr_<id>_vulnerable_packages` | sensor | Verwundbare Pakete | Pakete mit bekannter Schwachstelle; Attribute `findings` (je Fund auch `reach` und `held_by`, ADR-0129), `waiting`, `locations`, `packages_total`. Die Listen (`findings`, `locations`, `undecided`, bei den veralteten Paketen `updates`) stehen nur im Zustand, nicht in der Historie (ADR-0101) | wie oben |
 | `sensor.vordr_<id>_outdated_packages` | sensor | Veraltete Pakete | direkte pip/npm-Pakete mit neuerem Release; Attribut `updates` mit `latest` und `candidate` (11.3) | wie oben |
-| `sensor.vordr_<id>_outdated_images` | sensor | Veraltete Images | Images, unter ihrem Tag neu gebaut oder mit neuerem Tag, auch die, die Handarbeit bleiben; Attribute `ready`, `installable`, `updates` (nicht in der Historie), `compared_at`, `min_age_days` (11.5) | `packages.containers` am Host || `sensor.vordr_<id>_free_<volume>` | sensor (data_size) | Freier Platz <pfad> | freier Platz eines Volumes (7.7); unbekannt, wenn nicht gemessen; Attribute `path`, `size_gib`, `low_gib`, `state`, `reason` | die letzten Messwerte nennen das Volume |
+| `sensor.vordr_<id>_outdated_images` | sensor | Veraltete Images | Images, unter ihrem Tag neu gebaut oder mit neuerem Tag, auch die, die Handarbeit bleiben; Attribute `ready`, `installable`, `updates` (nicht in der Historie), `compared_at`, `min_age_days` (11.5) | `packages.containers` am Host |
+| `sensor.vordr_<id>_software_not_running` | sensor | Software läuft nicht | wie viele Container und genannte Dienste ausgefallen sind (7.8); unbekannt, wenn keiner bekannt ist, sich aber etwas nicht lesen liess; Attribute `not_running` (Namen) und `software` (alle Einträge), beide nicht in der Historie, `read_at`, `unread`, `cut`, `running_only` | der Host schickt `software` |
+| `sensor.vordr_<id>_free_<volume>` | sensor (data_size) | Freier Platz <pfad> | freier Platz eines Volumes (7.7); unbekannt, wenn nicht gemessen; Attribute `path`, `size_gib`, `low_gib`, `state`, `reason` | die letzten Messwerte nennen das Volume |
 | `sensor.vordr_<id>_folder_<ordner>` | sensor (data_size) | Ordner <name> | Grösse eines beobachteten Ordners (7.7); unbekannt, wenn nicht gemessen; Attribute `path`, `pattern`, `max_mib`, `files`, `older_than_days`, `old_files`, `old_size_mib`, `oldest`, `state`, `reason` | die letzten Messwerte nennen den Ordner |
 | `binary_sensor.vordr_<id>_storage` | binary_sensor (problem) | Speicherplatz | an, wenn ein Volume knapp oder ein Ordner über seiner Grenze ist; unbekannt, wenn das für keines gilt, aber etwas nicht gemessen wurde; Attribute `problems` und `unknown` mit ID, Code und Grund, `checked_at` | der Host schickt Messwerte |
 | `button.vordr_<id>_check` | button | Jetzt prüfen | Befehl `check` | der Agent kann `check` |
@@ -813,6 +874,10 @@ storage:                            # was ausser / und /boot bzw. den festen Lau
     - {id: data, path: /srv, low_mb: 20480}
   folders:
     - {id: web-logs, name: Webserver-Logs, path: /var/log/nginx, files: "*.log*", max_mb: 1024, older_than_days: 7}
+software:                           # welche Container und Dienste laufen (7.8, ADR-0288); ohne Angabe nichts
+  containers: true
+  services: [shop, "worker@*"]
+  problem: false                    # true: was ausfällt, ist ein Problem des Hosts
 ```
 
 Fenster gelten in der Ortszeit des Hosts. Fehlt ein Schlüssel, gilt der strengere Wert: kein Neustart, kein
@@ -831,6 +896,12 @@ Junction führt oder nicht auf einer lokalen Platte liegt; unter Linux `/tmp` un
 ([ADR-0248](../docs/adr/0248-old-files-of-a-watched-folder-are-deleted-by-button-where-agent-yaml-allows-it.md)),
 `auto_remove` ohne `remove_old` oder ohne `install.window`
 ([ADR-0250](../docs/adr/0250-the-hub-deletes-old-files-of-a-watched-folder-once-a-day-where-agent-yaml-asks-for-it.md)).
+
+Bei `software` lehnt es `containers` ausserhalb von Linux ab, einen Eintrag, der jeden Dienst nennt, unter Linux einen,
+der keine Dienst-Unit ist, und `problem` ohne etwas, wonach geschaut wird. Für ein Gerät (`target`) lehnt es `services`
+ab, ausser sein Treiber ist `pfsense` (7.8), und `containers`, ausser sie werden über den Allowlist-Proxy gelesen; dort lehnt es `problem` ab, weil ein beendeter
+Container nicht zu sehen ist
+([ADR-0288](../docs/adr/0288-hosts-report-which-containers-and-named-services-run.md)).
 
 ## 10. Abläufe
 
@@ -945,7 +1016,9 @@ zeigt diese Sicherung ([ADR-0090](../docs/adr/0090-appliance-installs-need-a-fre
 **Backup direkt vor dem Install (Leitstelle und Agent des Hypervisors; erste Umsetzung: Proxmox VE mit PBS):** Mit
 `backup.before_install.hypervisor: <node>` bekommt jeder Gast mit einer Gruppe `vm/<id>` oder `ct/<id>` vor jedem
 Install ein frisches Backup; Gruppen `host/` und `without` bleiben bei der Altersprüfung
-([ADR-0096](../docs/adr/0096-fresh-backup-right-before-the-install.md)).
+([ADR-0096](../docs/adr/0096-fresh-backup-right-before-the-install.md)). Ein Gast, der auf einem anderen Hypervisor
+läuft, nennt ihn in seinem Eintrag (`guests[].hypervisor: <node>`); „der Hypervisor“ ist im Folgenden der des Gastes
+([ADR-0293](../docs/adr/0293-each-guest-names-its-hypervisor-and-only-a-running-guest-is-backed-up.md)).
 
 - **Vor dem Lauf:** Das Alter des letzten Backups hält einen solchen Gast nicht mehr auf. Die Leitstelle lehnt aber ab,
   wenn PBS nicht antwortet (`backup_unreachable`) oder der Agent des Hypervisors das Backup nicht machen kann, mit
@@ -987,6 +1060,10 @@ Install ein frisches Backup; Gruppen `host/` und `without` bleiben bei der Alter
     `check-config` prüft den Speicher.
   - Er sichert nur Gäste dieses Hosts (Konfigurationsdatei unter `/etc/pve/lxc` bzw. `/etc/pve/qemu-server`) und
     jeden höchstens einmal in 10 min (`rejected_rate_limited`).
+  - Er sichert nur einen laufenden Gast (`pvesh`, `status/current`). Der Gast, der installiert, läuft; ein gestoppter
+    ist also eine Kopie, die nach einem Umzug liegen blieb. Der Auftrag endet dann mit `failed_backup`, ebenso einer,
+    dessen Zustand Proxmox nicht nennt
+    ([ADR-0293](../docs/adr/0293-each-guest-names-its-hypervisor-and-only-a-running-guest-is-backed-up.md)).
   - Aufruf: `vzdump <id> --storage <speicher> --mode snapshot --remove 0 --lockwait <timeout_min/2>
     --notes-template "vordr: before install, job <job_id>"`. Snapshot-Modus fällt bei Speichern ohne Snapshots von
     selbst auf Suspend zurück, nie auf Stop. `--remove 0`: Vördr löscht nie ein Backup; die Aufbewahrung regeln die
@@ -1795,9 +1872,15 @@ bleiben rund 175 MB. Die Spitze ist Abfall des Baus, nicht der Index. Die Unit s
 `GOMEMLIMIT=200MiB`: Der Garbage Collector läuft früher, die Spitze bleibt nahe 200 MiB, ohne Zeitverlust. Es ist
 keine harte Grenze; die Leitstelle wird dafür nie beendet. Begründung: [ADR-0073](../docs/adr/0073-soft-memory-limit-for-the-hub.md).
 
+Die weiche Grenze begrenzt nur Abfall. Damit auch der belegte Speicher klein bleibt, schreibt und liest die Leitstelle
+einen Index Paket für Paket und lässt aufgezählte Versionen weg, die ein Bereich desselben Eintrags abdeckt. Sind beide
+Indizes geladen, liegt die Spitze beim Bau eines Debian-Releases dann bei rund 200 MB. Begründung:
+[ADR-0287](../docs/adr/0287-the-package-index-is-written-package-by-package-without-versions-its-ranges-cover.md).
+
 **Abgleich.**
 - **Name:** PyPI nach PEP 503 (`Requests` ist `requests`, `zope.interface` ist `zope-interface`), npm genau.
-- **Liste:** Steht die Version in der Liste `versions` des Eintrags, ist sie betroffen. Bei PyPI gilt dabei auch
+- **Liste:** Steht die Version in der Liste `versions` des Eintrags, ist sie betroffen. Der Index behält nur die
+  aufgezählten Versionen, die kein Bereich abdeckt (bei Alpine alle). Bei PyPI gilt dabei auch
   Gleichwertigkeit (`1.0` ist `1.0.0`).
 - **Bereiche** vom Typ `ECOSYSTEM` und `SEMVER` werten wie im OSV-Schema aus:
   - die Ereignisse nach Version sortieren; `introduced: "0"` steht vor allem, bei gleicher Version `introduced` vor
@@ -1992,6 +2075,7 @@ und die Schranken stehen im Agenten (die Leitstelle kann nur anfragen):
 | **Ganzer Plan vor jeder Änderung** | pip: `install --dry-run --report`; npm: `install --package-lock-only` in einem leeren Ordner (global) oder in einer Kopie von `package.json` und Lock (Projekt, Node-RED). Der Plan ist alles, was danach installiert wäre und vorher nicht war (Name und Version, nicht der Pfad: npm verschiebt Pakete im Baum). Global gibt es keine alte Lock-Datei; „vorher“ ist dort, was der Ort installiert hat ([ADR-0105](../docs/adr/0105-global-npm-plan-leaves-out-what-is-installed.md), seit Agent 0.12.1). Die Dateien, die das Update dafür liest - Lock-Dateien, `package.json`, den Bericht von pip -, liest es nur als gewöhnliche Dateien und bis zu einer Grenze; sonst `failed_package_manager` ([ADR-0280](../docs/adr/0280-the-agent-reads-only-regular-files-and-waits-for-none.md), [ADR-0282](../docs/adr/0282-a-package-update-starts-nothing-that-another-account-can-change.md)). |
 | **Nur aus der Registry** | Jeder Eintrag des Plans hat in der Lock-Datei des Plans keine `resolved`-URL (im Paket seines Elternteils gebündelt) oder eine auf der Registry: gleiches Schema, gleicher Host, Pfad darunter. Ein anderer Host, git oder eine Datei → `precheck_not_from_registry`, vor der Prüfung durch die Leitstelle und vor jeder Änderung. Dafür ruft der Agent npm mit `--allow-remote=all` auf: npm 12 hält manche Registry-Tarballs für entfernte und lehnte sonst etwa ein globales Node-RED ab ([ADR-0128](../docs/adr/0128-check-npm-tarball-origins-and-let-npm-12-fetch-them.md)); npm 11 übergeht die Option. |
 | **Nie eine Version, die OSV kennt** | Der Agent schickt den Plan (`vet`, nur an eine Leitstelle mit Merkmal `vet`). Die Leitstelle prüft jeden Eintrag gegen ihre OSV-Daten und antwortet mit einer **signierten Aussage** (Kontext `vordr/vet/v1`, gebunden an Auftrag und Host, höchstens 5 min alt). Der Agent nimmt nur eine Aussage an, die jeden Eintrag des Plans nennt und keinen sonst. Ein markierter Eintrag → `precheck_version_flagged`. Keine oder veraltete Daten, keine Antwort, eine Anfrage ausserhalb der Grenzen der Leitstelle (6.2, ganz, nie zum Teil) → `precheck_vetting_unavailable`. Die Leitstelle antwortet nur für einen laufenden Paket-Auftrag dieses Hosts. Eine Version, die OSVs Ordnung nicht lesen kann, gilt nicht als sauber. |
+| **Oder eine, die nichts verschlimmert** | Nur für einen Ort, den `packages.weigh_findings` nennt, und nur mit einer Leitstelle, die `weigh` ankündigt ([ADR-0292](../docs/adr/0292-an-updates-vulnerabilities-are-weighed-against-the-installed-ones.md)): Die Anfrage nennt dann `weigh` und was das Update wegnimmt (`gone`), und die signierte Aussage trägt ein Urteil (`weighed`) über die Schwachstellen des Plans gegenüber denen des Orts im letzten Bestand. `no_worse` (der Ort hat jede schon) → installiert. `decide` (neue, jede nicht schwerer eingestuft und ohne höheren EPSS-Wert als die schlimmste installierte) → `precheck_decision_needed`, und die Leitstelle zeigt den Vergleich als `packages.decisions`. `worse` (Schadsoftware, im KEV-Katalog, schwerer eingestuft, höherer Wert oder nicht vergleichbar, auch weil Katalog oder Werte fehlen oder veraltet sind) → `precheck_version_flagged`. Der Befehl `accept_findings:<id>` startet das Update noch einmal mit dem Entscheid der Person; die Kennung steht für genau diese neuen Funde, und die Leitstelle wägt den Plan neu ab: dieselben → `accepted`, installiert; ein anderer → wieder `decide`. Schadsoftware stoppt das Update beim Agenten, was immer das Urteil sagt. |
 | **Genau der geprüfte Plan** | pip: `install --no-deps` mit allen Versionen des Plans gepinnt; nichts wird neu aufgelöst. npm: dasselbe `--before`, also dieselbe Auflösung. |
 | **Kein Code beim Installieren** | npm mit `--ignore-scripts`, pip nur Wheels (`--only-binary=:all:`), es sei denn `packages.allow_scripts` bzw. `packages.allow_sdist` nennen den Ort. Install-Skripte sind der übliche Weg bösartiger npm-Pakete. |
 | **Nachprüfen** | Den Ort neu lesen: jedes Ziel in seiner Version, sonst `failed_verification`. pip zusätzlich `pip check`, vor und nach der Installation: Nur was es vorher nicht gemeldet hat, lässt den Lauf scheitern ([ADR-0231](../docs/adr/0231-pip-check-fails-an-update-only-for-what-it-did-not-report-before.md)). Danach die `health:`-Prüfungen wie bei apt. |
@@ -2195,7 +2279,7 @@ Aktualisieren von Compose-Diensten auf den Neubau ihres Tags per Knopf
   - Vorher prüft sie den Platz, Dump plus 256 MB (`no_space`).
   - Die Indexe bleiben auf der Platte. Für einen Abgleich lädt sie einen, gleicht jedes Image dieses Releases ab,
     behält die Ergebnisse und verwirft ihn wieder, einen nach dem anderen. Ein Debian-Release braucht im Speicher
-    rund 60 MB, ausserhalb des Speichers unter 1 MB.
+    rund 40 MB, ausserhalb des Speichers unter 1 MB.
   - Jedes Release hat seinen eigenen Stand: Ein Index gilt nur für den Dump (ETag) und die Indexversion, aus denen er
     gebaut ist; sonst holt sie den Dump sofort. Ein Release ohne Einträge im Dump ist ein Zustand (`no_entries`), kein
     Fehler. Ein unglaubwürdig geschrumpftes behält seinen alten Index (`implausible_dump`), die anderen nehmen den
@@ -2326,8 +2410,8 @@ Aktualisieren von Compose-Diensten auf den Neubau ihres Tags per Knopf
 - **Hosts lesen** (`vordr-hub list [--json]`, `vordr-hub show <node> [--json]`,
   [ADR-0171](../docs/adr/0171-the-hub-command-line-gives-programs-a-versioned-host-view.md)):
   - `list` zeigt eine Zeile je Host für Menschen, `show` einen Host vollständig: Agent und seit wann, System,
-    Richtlinie, Updates, Neustart, Problem, letzter Lauf, Warteschlange, Backup, Pakete. Dieser Text kann sich mit
-    jeder Release ändern.
+    Hardware, Richtlinie, Updates, Neustart, Problem, letzter Lauf, Warteschlange, Backup, Pakete. Dieser Text kann
+    sich mit jeder Release ändern.
   - `--json` gibt ein Dokument für Programme aus: `format`, `code`, `ha_protocol`, `hub_version`, `at` und `nodes`
     (nie null; `show`: der eine Host, oder keiner bei einer Ablehnung). Jeder Host trägt, was das Register weiss
     (Zustand, Fingerprint, zuerst gesehen und entschieden, Agent-Version und seit wann, Fakten, Verben, Richtlinie,
@@ -2438,7 +2522,10 @@ Aktualisieren von Compose-Diensten auf den Neubau ihres Tags per Knopf
   der Liste erreicht den Agenten, und die Leitstelle liest nichts auf dem Host: Ein Pfad, den das Inventar nicht
   abdeckt, bleibt `unknown`.
 - **Messwerte** (7.7): Die Leitstelle behält die letzte Messung je Host und gibt sie in der Host-Sicht weiter
-  (`readings`). Sie beurteilt nichts: Die Codes sind die des Agenten.- Meldet Problemfälle: Host stumm (`offline`), `stale`, wartende Freigaben, gescheiterte Agent-Updates.
+  (`readings`). Sie beurteilt nichts: Die Codes sind die des Agenten.
+- **Software** (7.8): Die Leitstelle behält die letzte Liste je Host (`<state_dir>/software/<node>.json`) und gibt sie in
+  der Host-Sicht weiter (`software`). Ihr Ereignisprotokoll behält Zahlen, keine Namen.
+- Meldet Problemfälle: Host stumm (`offline`), `stale`, wartende Freigaben, gescheiterte Agent-Updates.
 
 ## 13. Plattformen und Bau
 

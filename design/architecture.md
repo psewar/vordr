@@ -208,12 +208,14 @@ restart services the host's `agent.yaml` does not name.
 
 | Message | Content |
 |---|---|
-| `hello` | name, public key, signature over the challenge (with context `vordr/hello/v1`, nonce, name and key), facts (OS and version, architecture, virtualization), agent version, verbs this version can do, summary of the local policy (from which the matching HA buttons arise) |
+| `hello` | name, public key, signature over the challenge (with context `vordr/hello/v1`, nonce, name and key), facts (OS and version, architecture, virtualization; to a hub whose challenge names `hardware` also manufacturer, model, processor and memory of the machine, [ADR-0289](../docs/adr/0289-hosts-report-their-hardware-without-anything-that-identifies-the-device.md)), agent version, verbs this version can do, summary of the local policy (from which the matching HA buttons arise) |
 | `report` | state per source and app (7.2) with facts such as `apt_version`, `install_mode`, `unattended_upgrades`, reboot need with reason (7.4) |
 | `job_status` | accepted or rejected with code, phase, progress, result (7.3) |
 | `heartbeat` | alive, every 30 s. The hub answers with a heartbeat; 90 s of silence means on both sides: connection dead |
 | `inventory` | packages of pip, pipx and npm per location (11.2), after every check; only to a hub whose `status` names the feature `inventory` |
-| `system_inventory` | the security inventory of a Windows host - .NET runtimes and their use, OpenSSL libraries, the uninstall list, winget's packages ([security-findings.md](security-findings.md) 6) - after every check that reached the hub, read in the background; only to a hub whose `status` names the feature `system_inventory` || `readings` | free space of the volumes and the size of the folders `agent.yaml` names, each with its code (7.7), after every check that reached the hub, read in the background; only to a hub whose `status` names the feature `readings` |
+| `system_inventory` | the security inventory of a Windows host - .NET runtimes and their use, OpenSSL libraries, the uninstall list, winget's packages ([security-findings.md](security-findings.md) 6) - after every check that reached the hub, read in the background; only to a hub whose `status` names the feature `system_inventory` |
+| `readings` | free space of the volumes and the size of the folders `agent.yaml` names, each with its code (7.7), after every check that reached the hub, read in the background; only to a hub whose `status` names the feature `readings` |
+| `software` | which containers and which of the services `software` in `agent.yaml` names run (7.8), when that changed and after every check that reached the hub; only to a hub whose `status` names the feature `software` |
 | `events` | Windows events of the detection catalog, the number dropped over the budget and the state of each channel ([security-monitoring.md](security-monitoring.md) 2), every 30 s; only to a hub whose `status` names the feature `detection` |
 | `live` | load, memory, disks and the services, application pools and websites `live` in `agent.yaml` names, every 5 or 15 s, only while the hub's `watch` (30 s each) says that someone watches ([ADR-0256](../docs/adr/0256-a-host-shows-its-load-and-its-services-while-someone-watches.md)) |
 
@@ -222,11 +224,14 @@ The hub answers `hello` with `status` (`pending_approval`, `approved` or `reject
 only to approved hosts and only with verbs that the agent named in the `hello`.
 
 **Hub features** (since hub 0.18.0): Every `status` carries `features`, the message types this hub accepts beyond the
-base protocol (`inventory`, `vet`, `containers`, `image_contents`, `system_inventory`, `readings`). What the `hello` may
+base protocol (`inventory`, `vet`, `containers`, `image_contents`, `system_inventory`, `readings`,
+`software`). What the `hello` may
 carry beyond it is announced already in the challenge, because the hello comes before the status: `ack` (10.2),
 `reboot_window` (10.2,
-[ADR-0187](../docs/adr/0187-the-agent-reports-its-reboot-window-and-home-assistant-says-when-a-reboot-can-run.md)) and
-`install_burst` (10.2, [ADR-0230](../docs/adr/0230-several-installs-in-a-row-one-comes-back-per-interval.md)). An
+[ADR-0187](../docs/adr/0187-the-agent-reports-its-reboot-window-and-home-assistant-says-when-a-reboot-can-run.md)),
+`install_burst` (10.2, [ADR-0230](../docs/adr/0230-several-installs-in-a-row-one-comes-back-per-interval.md)) and
+`hardware` (the machine among the facts,
+[ADR-0289](../docs/adr/0289-hosts-report-their-hardware-without-anything-that-identifies-the-device.md)). An
 older hub drops the connection on a message it does not know and refuses a hello with a field it does not know. The
 agent therefore sends a newer type or field only if the hub has named it; it does not try it out and does not read it
 from a dropped connection. So the order of the updates does not matter, yet the operating rule "hub before agent"
@@ -238,8 +243,9 @@ stays.
   host that is not approved yet. The checks are in one place (`internal/hub/hello.go`).
 - Type, name, key and signature are the identity. Out of bounds, the hello is refused with `bad_hello`, as before.
 - Every other field is taken whole or not at all. One out of its bound is dropped as if the agent did not report it; a
-  fact becomes `unknown`, as from an agent that could not find it out. The host still connects. Examples: a fact over
-  255 bytes or with control characters, more than 16 verbs, more than 64 apps, more than 128 allowed scopes, an app
+  fact becomes `unknown`, as from an agent that could not find it out, one about the hardware becomes empty. The host
+  still connects. Examples: a fact over 255 bytes or with control characters, a memory over 1 PiB, more than 16
+  verbs, more than 64 apps, more than 128 allowed scopes, an app
   name with a tab, an install window `check-config` would refuse or one with more than 64 entries in its days (a day
   repeated is taken, as `check-config` takes it), a minimum interval outside 0 to 168 hours, a burst over 10, a zone
   name over 64 characters.
@@ -285,6 +291,9 @@ stays.
   control characters, every number from 0. `check-config` refuses a `storage` section that could lead beyond them.
   Refused, the host keeps its last readings and its connection; `readings_refused` names the field. A section the hub
   does not know is ignored, so that a newer agent can add a kind of value without a new message or feature.
+- `software` is taken whole or refused whole too ([ADR-0288](../docs/adr/0288-hosts-report-which-containers-and-named-services-run.md)): at
+  most 128 KiB and 500 entries, texts of at most 1,024 bytes without control characters. The agent leaves out what goes
+  beyond, those that run first, and says so (`cut`). `software_refused` names the field.
 - Keys - states, codes, phases, reasons, fact keys - are bounded by their characters, not by the values this hub knows.
   Text has no control characters. Where the agent caps a list itself (locations, packages per location and per image,
   the packages of a run's summary), the hub takes exactly that cap. The ADR lists every bound and how it was chosen.
@@ -364,7 +373,9 @@ update:
 ```
 vordr-agent check [--no-refresh] | identity | check-config | hub-check | version
 vordr-agent packages [--plan <location>[/<name>] | --plan-deps <location>:<name>[,<name>…]]   # 11.2, 11.4
-vordr-agent inventory [--findings <file>] [--root <folder>]...   # Windows only, security-findings.mdvordr-agent storage                                             # 7.7
+vordr-agent inventory [--findings <file>] [--root <folder>]...   # Windows only, security-findings.md
+vordr-agent storage                                             # 7.7
+vordr-agent software                                            # 7.8
 vordr-agent run                                                 # the service itself
 vordr-agent install --hub <wss-url> --hub-key <base64> [--node <name>] [--ca-file <path>]
     [--operator-key <base64> [--backup-operator-key <base64>]] [--replace-config "<reason>"]   # Linux only (10.1)
@@ -473,6 +484,7 @@ Results (`problem` = sets `binary_sensor.<node>_problem`):
 | `precheck_would_remove_packages` | the dry run would remove packages that no package of the run replaces | decide by hand | yes |
 | `precheck_version_flagged` | pip/npm update (11.4): a version of the plan, a dependency too, is in the OSV data (malware or vulnerability) | look at the entry; wait for a fixed version | yes |
 | `precheck_version_too_new` | pip/npm update: a version of the plan is younger than `packages.min_age_days` | wait until it is old enough | no |
+| `precheck_decision_needed` | pip/npm update of a location in `packages.weigh_findings` (11.4): the plan brings known vulnerabilities the location does not have, none worse than those installed; nothing was installed | compare them in the repair in Home Assistant and decide | yes |
 | `precheck_vetting_unavailable` | pip/npm update: the hub could not vet the plan; the detail names the hub's code - `missing` or `stale` (no or stale OSV data), `no_running_update`, or `vet_out_of_bounds`: the agent asked with a plan the hub does not take, which the agent of this repository never does (6.2) - or says that no answer came | `missing`, `stale`, no answer: check the hub's vulnerability data; `vet_out_of_bounds`: look at the host's agent, its version and where it comes from | yes |
 | `precheck_not_from_registry` | npm update: an entry of the plan does not come from the registry (other host, git, file; [ADR-0128](../docs/adr/0128-check-npm-tarball-origins-and-let-npm-12-fetch-them.md)); nothing was installed | see where the dependency points; update such a location by hand | yes |
 | `precheck_writable_by_others` | pip/npm update: an account other than the one the update runs as and the host's administrators can change the location, a program the update starts or a folder above them, or the agent could not tell ([ADR-0282](../docs/adr/0282-a-package-update-starts-nothing-that-another-account-can-change.md)); nothing was started | take that right away on the host, or move the location; or name it with the reason in `packages.update_writable_by_others` | yes |
@@ -608,6 +620,48 @@ and keeps the last reading per host (`<state_dir>/readings/<node>.json`) until t
 None of it is a `problem` of the host: a problem of a canary holds back the installs of the later rings (10.3) and the
 agent release (10.4), and a large log folder is no reason for that. Where space does keep an install from running, the
 run ends with `precheck_disk_space` (7.3).
+### 7.8 Containers and named services
+
+Where `agent.yaml` asks for it under `software` (9), the agent reports which containers and services of the host run
+([ADR-0288](../docs/adr/0288-hosts-report-which-containers-and-named-services-run.md)): the present state, no history.
+
+- **Containers** (`containers: true`, Linux): all the engine has, stopped ones too, but for those of a single
+  `docker compose run`. Per container the name, the Compose project and service, the image reference, state, health,
+  since when, and whether its restart policy starts it.
+- **Services** (`services`): systemd services, on Windows services by their name or display name. Per service the name
+  and description, state, since when (Linux) and whether it starts with the host. On Linux a pattern with `*` finds the
+  units systemd has loaded: those that run, failed or start with the host. A service named without `*` that the host does
+  not have is `missing`.
+- **Services of an appliance** (`services` with the driver `pfsense`): the firewall's own list, which it hands the proxy
+  agent ([ADR-0290](../docs/adr/0290-a-firewall-lists-its-own-services-through-the-proxy-agent.md)): name,
+  description, whether it runs, and whether it is switched on where the firewall says so. The agent looks every 5
+  minutes. A list that is missing or more than 15 minutes old is `services_unreadable`.
+- **Never read:** environment, command line, mounts, ports, networks and other labels.
+- **When:** the agent looks every 60 s while it is connected to a hub that takes the reports. A change counts once two
+  looks in a row agree on it, each entry for itself; an entry no five looks agreed on is reported as it is. It sends when
+  something changed, and the whole list after every check.
+- **Behind the allowlist proxy** ([ADR-0272](../docs/adr/0272-container-images-through-an-allowlist-proxy-read-from-the-list-alone.md))
+  only running containers can be seen, without health and restart policy; the report says so (`running_only`).
+
+| State | Meaning |
+|---|---|
+| `running`, `starting`, `stopping`, `paused` | as the engine or the service manager says |
+| `restarting` | ended by itself and is started again |
+| `exited`, `created`, `dead` | a container that ended, never started, or could not be removed |
+| `stopped`, `failed` | a service that does not run, or ended with an error |
+| `completed` | did its work and ended without an error: a `oneshot` service, a container with restart policy `on-failure` |
+| `skipped` | a condition of the service's unit is not met on this host, so systemd did not start it |
+| `missing` | `agent.yaml` names the service, and the host does not have it |
+| `unknown` | none of these |
+
+An entry is **down** (`down`) when it starts by itself and does not run, when it is `missing`, or when a container's
+health check says `unhealthy`. A kind that could not be read has no entries but a reason in `unread`: `no_engine`,
+`engine_unreachable`, `services_unreadable`.
+
+By itself none of this is a problem of the host. With `software.problem: true` an entry that is down is one, code
+`software_not_running`, while the host is connected. As any problem of a host in the first ring, it then holds back the
+automatic installs and agent releases of the later rings (10.2, 10.4).
+
 ## 8. Home Assistant entities
 
 The entities are created by the integration `custom_components/vordr`, which connects to the hub as an approved client
@@ -638,13 +692,16 @@ Name "Vördr <node>", identifier `("vordr", "host:<node>")`, manufacturer "Vörd
 | `sensor.vordr_<id>_pending_updates` | sensor | Pending updates | count; unknown if the check failed; attributes `packages` (name, versions, `security`, `major`, `held`; at most 30, not in the recorder), `held_release` (7.5) and `held_packages` (11.1) name what is held, `older_beside` (11.1) what an update no longer changes | the last report names a package source |
 | `sensor.vordr_<id>_security_updates` | sensor | Security updates | count | as above |
 | `sensor.vordr_<id>_last_report` | sensor (timestamp) | Last report | time of the last `report` | always |
+| `sensor.vordr_<id>_hardware` | sensor | Hardware | manufacturer and model of the machine, else its processor; attributes `vendor`, `model`, `cpu`, `memory` (bytes), each only if known ([ADR-0291](../docs/adr/0291-the-hardware-of-a-host-is-one-sensor-in-home-assistant.md)) | the host reports hardware |
 | `binary_sensor.vordr_<id>_reboot_required` | binary_sensor | Reboot required | on/off; **unknown** if no signal answered (`checked` empty, e.g. an agent that cannot read every process, 7.4); attributes `reason`, `packages`, `checked`, `services` | always |
-| `binary_sensor.vordr_<id>_problem` | binary_sensor (problem) | Update problem | on for `offline` (after `offline_after_min`, default 10; not while the host has announced that it sleeps or shuts down, see 11.1), codes with `problem` (7.3), `check_failed`, `stale`, `view_too_large` (12); attributes `reason`, `reasons`, `next_step`, `check_failed_code` – codes that HA translates (design/ha-integration.md, 6b) –, plus `failed_install` (job, scope, code, times, excerpt, run log) as long as a failed install of the system packages is remembered (ADR-0124), not in the recorder | always |
+| `binary_sensor.vordr_<id>_problem` | binary_sensor (problem) | Update problem | on for `offline` (after `offline_after_min`, default 10; not while the host has announced that it sleeps or shuts down, see 11.1), codes with `problem` (7.3), `check_failed`, `stale`, `view_too_large` (12), `software_not_running` (7.8); attributes `reason`, `reasons`, `next_step`, `check_failed_code` – codes that HA translates (design/ha-integration.md, 6b) –, plus `failed_install` (job, scope, code, times, excerpt, run log) as long as a failed install of the system packages is remembered (ADR-0124), not in the recorder | always |
 | `binary_sensor.vordr_<id>_online` | binary_sensor (connectivity) | Connected | tunnel is up (immediately, without grace period) | always |
 | `sensor.vordr_<id>_malicious_packages` | sensor | Malicious packages | installed pip/npm packages that OSV lists as malware; attribute `findings` (11.2) | the agent sends a package inventory |
 | `sensor.vordr_<id>_vulnerable_packages` | sensor | Vulnerable packages | packages with a known vulnerability; attributes `findings` (per finding also `reach` and `held_by`, ADR-0129), `waiting`, `locations`, `packages_total`. The lists (`findings`, `locations`, `undecided`, for the outdated packages `updates`) are only in the state, not in the history (ADR-0101) | as above |
 | `sensor.vordr_<id>_outdated_packages` | sensor | Outdated packages | direct pip/npm packages with a newer release; attribute `updates` with `latest` and `candidate` (11.3) | as above |
-| `sensor.vordr_<id>_outdated_images` | sensor | Outdated images | images rebuilt under their tag or with a newer tag, also those that stay manual; attributes `ready`, `installable`, `updates` (not in the history), `compared_at`, `min_age_days` (11.5) | `packages.containers` on the host || `sensor.vordr_<id>_free_<volume>` | sensor (data_size) | Free space <path> | free space of a volume (7.7); unknown if not measured; attributes `path`, `size_gib`, `low_gib`, `state`, `reason` | the last readings name the volume |
+| `sensor.vordr_<id>_outdated_images` | sensor | Outdated images | images rebuilt under their tag or with a newer tag, also those that stay manual; attributes `ready`, `installable`, `updates` (not in the history), `compared_at`, `min_age_days` (11.5) | `packages.containers` on the host |
+| `sensor.vordr_<id>_software_not_running` | sensor | Software not running | how many containers and named services are down (7.8); unknown if none is known to be, but something could not be read; attributes `not_running` (names) and `software` (all entries), both not in the history, `read_at`, `unread`, `cut`, `running_only` | the host sends `software` |
+| `sensor.vordr_<id>_free_<volume>` | sensor (data_size) | Free space <path> | free space of a volume (7.7); unknown if not measured; attributes `path`, `size_gib`, `low_gib`, `state`, `reason` | the last readings name the volume |
 | `sensor.vordr_<id>_folder_<folder>` | sensor (data_size) | Folder <name> | size of a watched folder (7.7); unknown if not measured; attributes `path`, `pattern`, `max_mib`, `files`, `older_than_days`, `old_files`, `old_size_mib`, `oldest`, `state`, `reason` | the last readings name the folder |
 | `binary_sensor.vordr_<id>_storage` | binary_sensor (problem) | Storage | on if a volume is low or a folder over its limit; unknown if nothing is, but something was not measured; attributes `problems` and `unknown` with id, code and reason, `checked_at` | the host sends readings |
 | `button.vordr_<id>_check` | button | Check now | command `check` | the agent can do `check` |
@@ -777,6 +834,10 @@ storage:                            # what is measured besides / and /boot or th
     - {id: data, path: /srv, low_mb: 20480}
   folders:
     - {id: web-logs, name: Web server logs, path: /var/log/nginx, files: "*.log*", max_mb: 1024, older_than_days: 7}
+software:                           # which containers and services run (7.8, ADR-0288); nothing by default
+  containers: true
+  services: [shop, "worker@*"]
+  problem: false                    # true: what is down is a problem of the host
 ```
 
 The windows apply in the host's local time. If a key is missing, the stricter value applies: no reboot, no automatic
@@ -795,6 +856,11 @@ together with `target`. A folder that does not exist yet it only names. `remove_
 ([ADR-0248](../docs/adr/0248-old-files-of-a-watched-folder-are-deleted-by-button-where-agent-yaml-allows-it.md)),
 `auto_remove` without `remove_old` or without `install.window`
 ([ADR-0250](../docs/adr/0250-the-hub-deletes-old-files-of-a-watched-folder-once-a-day-where-agent-yaml-asks-for-it.md)).
+
+Of `software` it refuses `containers` outside Linux, an entry that names every service, on Linux one that is no service
+unit, and `problem` without anything to look at. For an appliance (`target`) it refuses `services` unless its driver is
+`pfsense` (7.8), and `containers` unless they are read through the allowlist proxy; there it refuses `problem`, because a container that ended cannot be
+seen ([ADR-0288](../docs/adr/0288-hosts-report-which-containers-and-named-services-run.md)).
 
 ## 10. Flows
 
@@ -902,7 +968,9 @@ same codes `backup_stale` and `backup_missing` apply. The sensor "Last backup" s
 **Backup right before the install (hub and the hypervisor's agent; first implementation: Proxmox VE with PBS):** With
 `backup.before_install.hypervisor: <node>`, every guest with a group `vm/<id>` or `ct/<id>` gets a fresh backup before
 every install; groups `host/` and `without` stay with the age check
-([ADR-0096](../docs/adr/0096-fresh-backup-right-before-the-install.md)).
+([ADR-0096](../docs/adr/0096-fresh-backup-right-before-the-install.md)). A guest that runs on another hypervisor names
+it in its entry (`guests[].hypervisor: <node>`); "the hypervisor" below is the guest's own
+([ADR-0293](../docs/adr/0293-each-guest-names-its-hypervisor-and-only-a-running-guest-is-backed-up.md)).
 
 - **Before the run:** The age of the latest backup no longer holds such a guest back. But the hub refuses if PBS does not
   answer (`backup_unreachable`) or the hypervisor's agent cannot make the backup, with one code per state
@@ -941,6 +1009,9 @@ every install; groups `host/` and `without` stay with the age check
     `check-config` checks the storage.
   - It backs up only guests of this host (configuration file under `/etc/pve/lxc` or `/etc/pve/qemu-server`) and each at
     most once in 10 min (`rejected_rate_limited`).
+  - It backs up only a guest that is running (`pvesh`, `status/current`). The guest that installs is up, so a stopped
+    one is a copy left behind after a move. The job then ends with `failed_backup`, and so does one whose state Proxmox
+    does not tell ([ADR-0293](../docs/adr/0293-each-guest-names-its-hypervisor-and-only-a-running-guest-is-backed-up.md)).
   - Call: `vzdump <id> --storage <storage> --mode snapshot --remove 0 --lockwait <timeout_min/2>
     --notes-template "vordr: before install, job <job_id>"`. For storages without snapshots, snapshot mode falls back to
     suspend by itself, never to stop. `--remove 0`: Vördr never deletes a backup; retention is handled by the prune jobs
@@ -1721,9 +1792,14 @@ about 175 MB remain. The peak is garbage from the build, not the index. The unit
 `GOMEMLIMIT=200MiB`: The garbage collector runs earlier, the peak stays near 200 MiB, without loss of time. It is
 not a hard limit; the hub is never killed for it. Rationale: [ADR-0073](../docs/adr/0073-soft-memory-limit-for-the-hub.md).
 
+The soft limit only bounds garbage. So that the memory in use stays small as well, the hub writes and reads an index
+package by package, and leaves out listed versions that a range of the same entry covers. With both indexes loaded,
+building a Debian release then peaks at about 200 MB. Rationale: [ADR-0287](../docs/adr/0287-the-package-index-is-written-package-by-package-without-versions-its-ranges-cover.md).
+
 **Matching.**
 - **Name:** PyPI per PEP 503 (`Requests` is `requests`, `zope.interface` is `zope-interface`), npm exact.
-- **List:** If the version is in the entry's `versions` list, it is affected. For PyPI, equivalence also applies here
+- **List:** If the version is in the entry's `versions` list, it is affected. The index keeps only the listed versions
+  that no range covers (all of them for Alpine). For PyPI, equivalence also applies here
   (`1.0` is `1.0.0`).
 - **Ranges** of type `ECOSYSTEM` and `SEMVER` are evaluated as in the OSV schema:
   - sort the events by version; `introduced: "0"` comes before everything, for equal versions `introduced` before
@@ -1913,6 +1989,7 @@ the safeguards sit in the agent (the hub can only ask):
 | **Whole plan before any change** | pip: `install --dry-run --report`; npm: `install --package-lock-only` in an empty folder (global) or in a copy of `package.json` and lock (project, Node-RED). The plan is everything that would be installed afterwards and was not before (name and version, not the path: npm moves packages in the tree). Globally there is no old lock file; "before" there is what the location has installed ([ADR-0105](../docs/adr/0105-global-npm-plan-leaves-out-what-is-installed.md), since agent 0.12.1). The files the update reads for it - lock files, `package.json`, pip's report - are read only as regular files and up to a bound; otherwise `failed_package_manager` ([ADR-0280](../docs/adr/0280-the-agent-reads-only-regular-files-and-waits-for-none.md), [ADR-0282](../docs/adr/0282-a-package-update-starts-nothing-that-another-account-can-change.md)). |
 | **Only from the registry** | Every entry of the plan has in the plan's lock file either no `resolved` URL (bundled in the package of its parent) or one on the registry: same scheme, same host, path below it. Another host, git or a file → `precheck_not_from_registry`, before the hub's vetting and before any change. For this the agent calls npm with `--allow-remote=all`: npm 12 considers some registry tarballs remote and would otherwise reject, for example, a global Node-RED ([ADR-0128](../docs/adr/0128-check-npm-tarball-origins-and-let-npm-12-fetch-them.md)); npm 11 ignores the option. |
 | **Never a version OSV knows** | The agent sends the plan (`vet`, only to a hub with the feature `vet`). The hub checks every entry against its OSV data and answers with a **signed statement** (context `vordr/vet/v1`, bound to the job and host, at most 5 min old). The agent accepts only a statement that names every entry of the plan and no other. A flagged entry → `precheck_version_flagged`. No or stale data, no answer, a request out of the hub's bounds (6.2, whole, never in part) → `precheck_vetting_unavailable`. The hub answers only for a running package job of this host. A version that OSV's ordering cannot read does not count as clean. |
+| **Or one that makes nothing worse** | Only for a location `packages.weigh_findings` names, and only with a hub that announced `weigh` ([ADR-0292](../docs/adr/0292-an-updates-vulnerabilities-are-weighed-against-the-installed-ones.md)): the request then says `weigh` and what the update takes away (`gone`), and the signed statement carries a verdict (`weighed`) on the plan's vulnerabilities against those of the location in the last inventory. `no_worse` (the location has every one already) → installs. `decide` (new ones, each rated no worse and with no higher EPSS score than the worst installed) → `precheck_decision_needed`, and the hub shows the comparison as `packages.decisions`. `worse` (malware, in the KEV catalog, rated worse, scored higher, or not comparable, also because the catalog or the scores are missing or stale) → `precheck_version_flagged`. The command `accept_findings:<id>` starts the update again with the person's decision; the id stands for exactly these new findings, and the hub weighs the plan anew: the same ones → `accepted`, installs; another one → `decide` again. Malware stops the update at the agent whatever the verdict. |
 | **Exactly the vetted plan** | pip: `install --no-deps` with all versions of the plan pinned; nothing is resolved anew. npm: the same `--before`, so the same resolution. |
 | **No code during install** | npm with `--ignore-scripts`, pip wheels only (`--only-binary=:all:`), unless `packages.allow_scripts` or `packages.allow_sdist` name the location. Install scripts are the usual way of malicious npm packages. |
 | **Verify afterwards** | Read the location again: every target in its version, otherwise `failed_verification`. pip additionally `pip check`, run before and after the install: only what it did not report before fails the run ([ADR-0231](../docs/adr/0231-pip-check-fails-an-update-only-for-what-it-did-not-report-before.md)). Then the `health:` checks as with apt. |
@@ -2114,7 +2191,7 @@ entry in `install.allowed_scopes`, Vördr only reports and pulls, starts or chan
     for those releases (`Debian:13`, `Alpine:v3.23`).
   - Beforehand it checks the space, dump plus 256 MB (`no_space`).
   - The indexes stay on disk. For a match it loads one, matches every image of this release, keeps the results and
-    discards it again, one after the other. A Debian release needs about 60 MB in memory, outside of memory under 1 MB.
+    discards it again, one after the other. A Debian release needs about 40 MB in memory, outside of memory under 1 MB.
   - Every release has its own status: An index is valid only for the dump (ETag) and the index version it was built
     from; otherwise it fetches the dump at once. A release without entries in the dump is a state (`no_entries`), not an
     error. One that has shrunk implausibly keeps its old index (`implausible_dump`); the others take the new dump. An
@@ -2237,8 +2314,8 @@ entry in `install.allowed_scopes`, Vördr only reports and pulls, starts or chan
   it asks the backup server and sends nothing.
 - **Reading hosts** (`vordr-hub list [--json]`, `vordr-hub show <node> [--json]`,
   [ADR-0171](../docs/adr/0171-the-hub-command-line-gives-programs-a-versioned-host-view.md)):
-  - `list` prints one line per host for people, `show` one host in full: agent and since when, system, policy,
-    updates, reboot, problem, last run, queue, backup, packages. This text may change with any release.
+  - `list` prints one line per host for people, `show` one host in full: agent and since when, system, hardware,
+    policy, updates, reboot, problem, last run, queue, backup, packages. This text may change with any release.
   - `--json` prints one document for programs: `format`, `code`, `ha_protocol`, `hub_version`, `at` and `nodes`
     (never null; `show`: the one host, or none when refused). Each host has what the register knows (state,
     fingerprint, first seen and decided, agent version and since when, facts, verbs, policy, pending since, last
@@ -2342,7 +2419,10 @@ entry in `install.allowed_scopes`, Vördr only reports and pulls, starts or chan
   after each new one, and shows the result in the host view (`security_findings`). Nothing of the list reaches the
   agent, and the hub reads nothing on the host: a path the inventory does not cover stays `unknown`.
 - **Readings** (7.7): the hub keeps the last reading per host and passes it on in the host view (`readings`). It judges
-  nothing: the codes are the agent's.- Reports problem cases: host silent (`offline`), `stale`, waiting approvals, failed agent updates.
+  nothing: the codes are the agent's.
+- **Software** (7.8): the hub keeps the last list per host (`<state_dir>/software/<node>.json`) and passes it on in the
+  host view (`software`). Its event log keeps counts, no names.
+- Reports problem cases: host silent (`offline`), `stale`, waiting approvals, failed agent updates.
 
 ## 13. Platforms and build
 

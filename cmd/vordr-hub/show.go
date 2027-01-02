@@ -7,9 +7,25 @@ import (
 	"strings"
 	"time"
 
+	"github.com/psewar/vordr/internal/facts"
 	"github.com/psewar/vordr/internal/hub"
 	"github.com/psewar/vordr/internal/wire"
 )
+
+// hardwareText: what the host's agent found out about its machine (ADR-0289), "" for nothing.
+func hardwareText(h facts.Hardware) string {
+	var parts []string
+	if machine := strings.TrimSpace(h.Vendor + " " + h.Model); machine != "" {
+		parts = append(parts, machine)
+	}
+	if h.CPU != "" {
+		parts = append(parts, h.CPU)
+	}
+	if h.Memory > 0 {
+		parts = append(parts, fmt.Sprintf("%.1f GiB memory", float64(h.Memory)/(1<<30)))
+	}
+	return strings.Join(parts, ", ")
+}
 
 // printShow writes one host for people: what the register knows and, for an approved host, its view as Home
 // Assistant gets it. The text is no interface; programs read show --json (ADR-0171).
@@ -55,6 +71,9 @@ func printShow(w io.Writer, n hub.NodeView, loc *time.Location) {
 		system = append(system, "host name "+n.Facts.Hostname)
 	}
 	line("system", strings.Join(system, ", "))
+	if hw := hardwareText(n.Facts.Hardware); hw != "" {
+		line("hardware", hw)
+	}
 	registered := "first seen " + at(n.FirstSeen)
 	if n.DecidedAt != nil {
 		registered += ", " + string(n.State) + " " + at(*n.DecidedAt)

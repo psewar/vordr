@@ -15,7 +15,9 @@ import (
 
 // fakeHypervisor stands in for vzdump and the guests in /etc/pve.
 type fakeHypervisor struct {
-	guests  map[string]bool // "ct/302"
+	guests  map[string]bool   // "ct/302"
+	status  map[string]string // state of a guest; not listed: running
+	unknown string            // why Proxmox gives no state; "": it does
 	calls   [][]string
 	result  runner.Result
 	hold    chan struct{} // closed when vzdump may end; nil: at once
@@ -25,6 +27,15 @@ type fakeHypervisor struct {
 func (h *fakeHypervisor) backups() *GuestBackups {
 	return &GuestBackups{Storage: "pbs", Timeout: time.Hour,
 		Exists: func(kind, id string) bool { return h.guests[kind+"/"+id] },
+		Status: func(_ context.Context, kind, id string) (string, string) {
+			if h.unknown != "" {
+				return "", h.unknown
+			}
+			if s, ok := h.status[kind+"/"+id]; ok {
+				return s, ""
+			}
+			return guestRunning, ""
+		},
 		Vzdump: func(ctx context.Context, args ...string) runner.Result {
 			h.calls = append(h.calls, args)
 			if h.started != nil {
@@ -128,6 +139,68 @@ func TestGuestBackupRefusals(t *testing.T) {
 	c.backupGuest(backupJob("b5", "vm/301"), none.send)
 	if none.final().Code != protocol.CodeRejectedUnsupported {
 		t.Fatalf("no backups here: %+v", none.final())
+	}
+}
+
+// A guest that does not run on this host is a copy left behind after a move: backing it up would report a way back that
+// is none (ADR-0293). Neither is a guest backed up whose state Proxmox does not tell. A refusal made no backup, so it
+// does not count for the minimum gap.
+func TestGuestBackupOnlyOfARunningGuest(t *testing.T) {
+	h := &fakeHypervisor{guests: map[string]bool{"ct/302": true}, status: map[string]string{"ct/302": "stopped"}}
+	c := backupClient(t, h)
+	var stopped outbox
+	c.backupGuest(backupJob("b1", "ct/302"), stopped.send)
+	if fin := stopped.final(); fin.Code != protocol.CodeFailedBackup || !strings.Contains(fin.Detail, "ct/302 is stopped") ||
+		len(h.calls) != 0 {
+		t.Fatalf("stopped copy: %+v, vzdump %v", fin, h.calls)
+	}
+
+	h.status, h.unknown = nil, "pvesh exit 2"
+	var unknown outbox
+	c.backupGuest(backupJob("b2", "ct/302"), unknown.send)
+	if fin := unknown.final(); fin.Code != protocol.CodeFailedBackup || !strings.Contains(fin.Detail, "pvesh exit 2") ||
+		len(h.calls) != 0 {
+		t.Fatalf("unknown state: %+v, vzdump %v", fin, h.calls)
+	}
+
+	h.unknown = ""
+	var running outbox
+	c.backupGuest(backupJob("b3", "ct/302"), running.send)
+	if fin := running.final(); fin.Code != protocol.CodeOK || len(h.calls) != 1 {
+		t.Fatalf("running again right after the refusals: %+v, vzdump %v", fin, h.calls)
+	}
+}
+
+// The state comes from Proxmox's API as a field; every answer without one says why.
+func TestGuestStatus(t *testing.T) {
+	var asked []string
+	var res runner.Result
+	status := guestStatus(func(_ context.Context, args ...string) runner.Result {
+		asked = args
+		return res
+	})
+	for _, c := range []struct {
+		kind, path string
+		res        runner.Result
+		want, why  string
+	}{
+		{"ct", "/nodes/localhost/lxc/302/status/current", runner.Result{Stdout: []byte(`{"status":"running","vmid":302}`)},
+			"running", ""},
+		{"vm", "/nodes/localhost/qemu/302/status/current", runner.Result{Stdout: []byte(`{"status":"stopped"}`)},
+			"stopped", ""},
+		{"ct", "", runner.Result{ExitCode: 2, Stderr: []byte("no such guest\n")}, "", "pvesh exit 2: no such guest"},
+		{"ct", "", runner.Result{Err: errors.New("not started")}, "", "pvesh: not started"},
+		{"ct", "", runner.Result{Stdout: []byte("not json")}, "", "pvesh answer: "},
+		{"ct", "", runner.Result{Stdout: []byte(`{"vmid":302}`)}, "", "names no status"},
+	} {
+		res = c.res
+		got, why := status(context.Background(), c.kind, "302")
+		if got != c.want || !strings.Contains(why, c.why) || (c.why == "") != (why == "") {
+			t.Errorf("%+v: %q, %q", c, got, why)
+		}
+		if c.path != "" && !slices.Equal(asked, []string{"get", c.path, "--output-format", "json"}) {
+			t.Errorf("%s: asked %v", c.kind, asked)
+		}
 	}
 }
 

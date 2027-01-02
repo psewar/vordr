@@ -105,31 +105,50 @@ func (p *PackageUpdates) deliver(r wire.VetResult) {
 // fresh, from the pinned hub key.
 func (c *Client) vetter(jobID string) inventory.Vetter {
 	return func(ctx context.Context, eco versions.Ecosystem, plan []protocol.VetPackage) (protocol.Vet, bool) {
-		p := c.Packages
-		ch := make(chan protocol.SignedVet, 1)
+		return c.askHub(ctx, wire.Vet{T: wire.TVet, JobID: jobID, Ecosystem: string(eco), Packages: plan})
+	}
+}
+
+// weigher is vetter for a location whose findings the hub may weigh (packages.weigh_findings, ADR-0292); nil where the
+// policy does not name the location or the hub does not weigh: one flagged entry then stops the update.
+func (c *Client) weigher(jobID, location string) inventory.Weigher {
+	if !policy.Matches(c.Packages.Cfg.WeighFindings, location) || !c.hubAccepts(wire.FeatureWeigh) {
+		return nil
+	}
+	return func(ctx context.Context, eco versions.Ecosystem, plan, gone []protocol.VetPackage) (protocol.Vet, bool) {
+		if len(gone) > wire.MaxVetPackages {
+			gone = nil // it only tells a person what the update closes
+		}
+		return c.askHub(ctx, wire.Vet{T: wire.TVet, JobID: jobID, Ecosystem: string(eco), Packages: plan, Weigh: true,
+			Gone: gone})
+	}
+}
+
+// askHub sends a vet request over the current session and waits for its signed answer.
+func (c *Client) askHub(ctx context.Context, req wire.Vet) (protocol.Vet, bool) {
+	p := c.Packages
+	ch := make(chan protocol.SignedVet, 1)
+	p.mu.Lock()
+	if p.waiting == nil {
+		p.waiting = map[string]chan protocol.SignedVet{}
+	}
+	p.waiting[req.JobID] = ch
+	p.mu.Unlock()
+	defer func() {
 		p.mu.Lock()
-		if p.waiting == nil {
-			p.waiting = map[string]chan protocol.SignedVet{}
-		}
-		p.waiting[jobID] = ch
+		delete(p.waiting, req.JobID)
 		p.mu.Unlock()
-		defer func() {
-			p.mu.Lock()
-			delete(p.waiting, jobID)
-			p.mu.Unlock()
-		}()
-		if len(plan) > wire.MaxVetPackages || c.sendNow(wire.Vet{T: wire.TVet, JobID: jobID, Ecosystem: string(eco),
-			Packages: plan}) != nil {
-			return protocol.Vet{}, false
-		}
-		select {
-		case sv := <-ch:
-			return protocol.VerifyVet(sv, c.hubVerifyKey(), c.Cfg.Node, jobID, c.Now())
-		case <-ctx.Done():
-		case <-time.After(vetTimeout):
-		}
+	}()
+	if len(req.Packages) > wire.MaxVetPackages || c.sendNow(req) != nil {
 		return protocol.Vet{}, false
 	}
+	select {
+	case sv := <-ch:
+		return protocol.VerifyVet(sv, c.hubVerifyKey(), c.Cfg.Node, req.JobID, c.Now())
+	case <-ctx.Done():
+	case <-time.After(vetTimeout):
+	}
+	return protocol.Vet{}, false
 }
 
 // packageRun is install with a pkg scope (design 11.4) or a deps scope (ADR-0104): policy, window, a hub that vets,
@@ -168,6 +187,7 @@ func (c *Client) packageRun(j protocol.Job, scope protocol.Scope) (code protocol
 	ctx, cancel := context.WithTimeout(root, time.Duration(in.TimeoutMin)*time.Minute)
 	defer cancel()
 	u := &inventory.Updater{Exec: p.Exec, Reg: p.Reg, Now: c.Now, MinAge: p.Cfg.MinAge(), Vet: c.vetter(j.ID),
+		Weigh:   c.weigher(j.ID, loc.ID),
 		Scripts: policy.Matches(p.Cfg.AllowScripts, loc.ID), Sdist: policy.Matches(p.Cfg.AllowSdist, loc.ID),
 		TempDir: p.TempDir, SecurityAge: p.Cfg.MinAgeSecurity(), SecurityFix: j.SecurityFix,
 		Despite: p.Cfg.WritableByOthers(loc.ID),

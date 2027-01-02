@@ -106,7 +106,7 @@ def size_text(value: int | None) -> str:
     return f"{value / GIB:.1f} GiB" if value >= GIB else f"{value / MIB:.1f} MiB"
 
 
-def _code(value: Any) -> str:
+def code_text(value: Any) -> str:
     """Text the operator of the host wrote, to be shown as code: on one line, and without what would end the code."""
     return " ".join(str(value or "-").replace("`", "'").split())
 
@@ -122,7 +122,7 @@ def storage_issues(node: str, host: dict[str, Any] | None) -> dict[str, StorageI
     issues: dict[str, StorageIssue] = {}
     for ident, v in volumes(host).items():
         if v.get("state") == LOW:
-            names = {"volume": _code(volume_label(v)), "id": ident}
+            names = {"volume": code_text(volume_label(v)), "id": ident}
             sizes = {k: size_text(number(v, k)) for k in ("free", "size", "low")}
             issues[f"volume:{ident}"] = StorageIssue(ISSUE_LOW, {"node": node, **names, **sizes})
     for ident, f in folders(host).items():
@@ -138,9 +138,9 @@ def storage_issues(node: str, host: dict[str, Any] | None) -> dict[str, StorageI
             key,
             {
                 "node": node,
-                "folder": _code(folder_label(f)),
+                "folder": code_text(folder_label(f)),
                 "id": ident,
-                "path": _code(f.get("path")),
+                "path": code_text(f.get("path")),
                 "size": at_least + size_text(number(f, "size")),
                 "max": size_text(number(f, "max")),
                 "days": str(days or "-"),

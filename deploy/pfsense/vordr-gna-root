@@ -10,6 +10,7 @@
 # an earlier root job wrote them. Once a day it asks pfSense-upgrade -C for a newer release in another branch, which
 # may fetch the other branches' catalogs from the vendor (ADR-0204). At most one install request per run is run with
 # pfSense-upgrade, after checking again that its offer is still there (ADR-0205).
+# Every few minutes it writes down the services pfSense lists itself, and whether they run (ADR-0290).
 # State, readable by the forced command:
 #   /var/db/vordr-gna/window    window_checked_at=<epoch> and one "entry=<address> <closes_at_epoch>" per open entry
 #   /var/db/vordr-gna/updates   updates_checked_at, updates_format, base_installed, base_offered,
@@ -17,6 +18,9 @@
 #                               outdated package (ADR-0198); release_installed, release_offered, release_other,
 #                               addon_offer_count, one "addon_offer=<name> <installed> <offered>" per outdated add-on
 #                               package, packages_behind_release (ADR-0204)
+#   /var/db/vordr-gna/services  services_checked_at, and either services_count and one
+#                               "service=<name> <running|stopped> <auto|unknown> <description>" per service, or
+#                               services_error=<exit code> when pfSense's list could not be read (ADR-0290)
 #   /var/db/vordr-gna/release_other   the newest release in another branch as of the last daily ask, or empty
 #   /var/db/vordr-gna/install   the last install (ADR-0205): install_job, install_kind (release, addon), install_name,
 #                               install_state (running, ok, failed, refused, rebooted), install_code (busy,
@@ -40,6 +44,36 @@ UPDATES_FORMAT=3
 # How often to ask for a release in another branch, in minutes, and how long that ask may take, in seconds.
 OTHER_EVERY_MIN=1440
 OTHER_TIMEOUT_S=300
+# How old the list of services may get before it is read again, in minutes, and how long reading it may take, in seconds.
+# The agent asks every 5 minutes, so that it finds a new reading each time.
+SERVICES_EVERY_MIN=4
+SERVICES_TIMEOUT_S=20
+# pfSense's own list, as its page Status > Services shows it: the services of the base system that are switched on, and
+# those of the installed packages. Several OpenVPN instances or captive portals share one name: their number or zone
+# tells them apart. "auto" only where pfSense says that the service is switched on; for some packages it does not know.
+# shellcheck disable=SC2016
+SERVICES_PHP='
+require_once("config.inc");
+require_once("service-utils.inc");
+$lines = array();
+foreach (get_services() as $s) {
+	if (empty($s["name"])) {
+		continue;
+	}
+	$name = $s["name"];
+	if (isset($s["vpnid"])) {
+		$name .= "-" . ($s["mode"] ?? "") . $s["vpnid"];
+	}
+	if (isset($s["zone"])) {
+		$name .= "-" . $s["zone"];
+	}
+	$on = !empty($s["enabled"]) || is_service_enabled($s["name"]);
+	$lines[] = "service=" . preg_replace("/[^A-Za-z0-9._-]/", "_", $name)
+		. (get_service_status($s) ? " running" : " stopped") . ($on ? " auto" : " unknown")
+		. " " . trim(preg_replace("/[[:cntrl:]]+/", " ", $s["description"] ?? ""));
+}
+echo "services_count=" . count($lines) . PHP_EOL . implode(PHP_EOL, $lines) . PHP_EOL;
+'
 # pfSense-upgrade holds this lock while it runs, also in the later boot stages of a release upgrade.
 UPGRADE_LOCK=/tmp/pfSense-upgrade.lock
 now=$(date +%s)
@@ -310,6 +344,24 @@ tmp=$(mktemp "$STATE/.window.XXXXXX")
 } >"$tmp"
 chmod 0644 "$tmp"
 mv "$tmp" "$STATE/window"
+
+# The services (ADR-0290). Read before an install and before the update facts, which may take minutes. Only lines of the
+# expected form are kept: a notice PHP prints is none. A reading that failed is written down as such.
+if [ -z "$(find "$STATE/services" -mmin -"$SERVICES_EVERY_MIN" 2>/dev/null)" ]; then
+	listing=$(timeout "$SERVICES_TIMEOUT_S" php -d display_errors=0 -r "$SERVICES_PHP" 2>/dev/null)
+	rc=$?
+	tmp=$(mktemp "$STATE/.services.XXXXXX")
+	{
+		echo "services_checked_at=$now"
+		if [ "$rc" -eq 0 ]; then
+			printf '%s\n' "$listing" | grep -E '^(services_count|service)='
+		else
+			echo "services_error=$rc"
+		fi
+	} >"$tmp"
+	chmod 0644 "$tmp"
+	mv "$tmp" "$STATE/services"
+fi
 
 # The install (ADR-0205), at most one per run, through pfSense's own updater. Checked again first: no other run of the
 # updater holds its lock, and the offer is still there - the configured branch's release, or a newer version of the

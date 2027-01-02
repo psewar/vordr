@@ -19,9 +19,11 @@ from pytest_homeassistant.common import MockConfigEntry
 from custom_components.vordr import agent_install as ai, ai_explain as ax, ha_updates as hu, ha_updates_installer as hi
 from custom_components.vordr.const import CODES, DOMAIN, REASONS
 from custom_components.vordr.coordinator import (
+    ACCEPT_FINDINGS_KIND,
     BACKUP_REFUSALS,
     REFRESH_DEPS_KIND,
     STALE_INSTALL_KIND,
+    decision_names,
     reboot_held,
     refresh_names,
     refusal,
@@ -33,6 +35,7 @@ from custom_components.vordr.repairs import (
     CONF_FINGERPRINT,
     FORM_DIFFERS,
     FORM_INVALID,
+    AcceptFindingsFlow,
     InstallAgainFlow,
     RebootFlow,
     RefreshDependenciesFlow,
@@ -171,6 +174,7 @@ def test_repair_refusals_have_their_texts(lang: str) -> None:
         (InstallAgainFlow, "install_again"),
         (StaleInstallFlow, STALE_INSTALL_KIND),
         (RefreshDependenciesFlow, REFRESH_DEPS_KIND),
+        (AcceptFindingsFlow, ACCEPT_FINDINGS_KIND),
     ):
         abort = LANGS[lang]["issues"][issue]["fix_flow"]["abort"]
         used = set()
@@ -204,6 +208,21 @@ def test_stale_install_texts(lang: str) -> None:
     assert {k for k in abort if k.startswith("command_refused")} == {
         k for k in again if k.startswith("command_refused")
     }
+
+
+@pytest.mark.parametrize("lang", sorted(LANGS))
+def test_accept_findings_texts(lang: str) -> None:
+    """ADR-0292: the dialog of a decision names everything the flow fills, so that nobody accepts what the dialog leaves
+    out, and each reason the flow aborts with has its text."""
+    issue = LANGS[lang]["issues"][ACCEPT_FINDINGS_KIND]
+    assert {f for _, f, _, _ in string.Formatter().parse(issue["title"]) if f} == {"node"}
+    confirm = issue["fix_flow"]["step"]["confirm"]
+    names = {"node", *decision_names(None, "")}
+    assert {f for _, f, _, _ in string.Formatter().parse(confirm["description"]) if f} == names
+    assert {f for _, f, _, _ in string.Formatter().parse(confirm["title"]) if f} <= names
+    abort = issue["fix_flow"]["abort"]
+    for reason in ("hub_not_connected", "host_gone", "no_longer_needed"):
+        assert {f for _, f, _, _ in string.Formatter().parse(abort[reason]) if f} <= {"node"}, reason
 
 
 @pytest.mark.parametrize("lang", sorted(LANGS))

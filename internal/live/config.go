@@ -76,17 +76,18 @@ func (c Config) patterns(k Kind) []string {
 
 func (c Config) names(k Kind, name, display string) bool {
 	return slices.ContainsFunc(c.patterns(k), func(p string) bool {
-		return matches(p, name) || display != "" && matches(p, display)
+		return Match(p, name) || display != "" && Match(p, display)
 	})
 }
 
 func (c Config) protects(name, display string) bool {
 	return slices.ContainsFunc(c.Protect, func(p string) bool {
-		return matches(p, name) || display != "" && matches(p, display)
+		return Match(p, name) || display != "" && Match(p, display)
 	})
 }
 
-func matches(pattern, s string) bool {
+// Match reports whether s is what the pattern names: * stands for any characters, and case does not matter.
+func Match(pattern, s string) bool {
 	parts := strings.Split(strings.ToLower(pattern), "*")
 	s = strings.ToLower(s)
 	if len(parts) == 1 {

@@ -256,6 +256,27 @@ remove:
 It restarts only the service of this runner, only when that service holds the version, and not while the runner works on
 a job. An agent from before this switch refuses an `agent.yaml` that has it: update the agent first.
 
+## Which containers and services run (ADR-0288)
+
+Off by default. In `agent.yaml`, Linux:
+
+```yaml
+software:
+  containers: true
+  services: [shop, 'worker@*']
+```
+
+On Windows there are only services, by their name or display name: `services: ['Example Shop*']`. Name your own; an entry
+of `*` alone is refused. The hub gets names, images, states and health, never an environment, a command line, mounts or
+ports. `vordr-agent software` prints at once what is reported, `vordr-agent check-config` checks the section. Then restart
+the service.
+
+With `problem: true` something that should run and does not is a problem of the host as well, with a repair in Home
+Assistant. On a host of the first ring it holds back the automatic installs of the later rings until it runs again.
+
+Update the hub, the integration and the agent before you add the section: an older agent refuses the file, and an older
+hub gets no list.
+
 ## Free space and watched folders (ADR-0237)
 
 Every agent reports the free space of the host's own volumes after each check, without an entry: `/` and `/boot`, on

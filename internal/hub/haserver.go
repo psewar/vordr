@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"regexp"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -344,7 +345,13 @@ func (s *Server) haCommand(sess *haSession, c wire.Command) wire.CommandResult {
 	if reason != "" {
 		fields["outside_window"] = reason
 	}
-	if run, ok := s.runningRun(c.Node); ok && run.Verb == verb && run.Scope == scope {
+	// The decision the person took with this command (ADR-0292), "" for every other one.
+	var accept string
+	if id, ok := strings.CutPrefix(c.Command, acceptCommand); ok {
+		accept = id
+	}
+	if run, ok := s.runningRun(c.Node); ok && run.Verb == verb && run.Scope == scope &&
+		(accept == "" || s.acceptedFor(c.Node, run.JobID) == accept) {
 		// The same command as the running run (a second tap, a second person): it is being done. Queued, it would run
 		// again afterwards for nothing or be refused (a second reboot, rejected_rate_limited).
 		fields["job_id"] = run.JobID
@@ -378,7 +385,11 @@ func (s *Server) haCommand(sess *haSession, c wire.Command) wire.CommandResult {
 			// The button: this host now, whatever its ring - with the current release, as in the rollout.
 			return s.StartAgentUpdate(c.Node, by)
 		}
-		return s.startJob(c.Node, s.haJob(c.Node, verb, scope, c.Reason), by)
+		job := s.haJob(c.Node, verb, scope, c.Reason)
+		if accept != "" {
+			s.setAccepted(c.Node, job.ID, accept)
+		}
+		return s.startJob(c.Node, job, by)
 	}
 	if s.running(c.Node) {
 		// Another run on this host is still going: the command waits for it (queue.go). The backup check above holds
@@ -386,7 +397,7 @@ func (s *Server) haCommand(sess *haSession, c wire.Command) wire.CommandResult {
 		// replaces the button's.
 		// Who may start it is decided again when its turn comes, on the register as it is then (ADR-0281): a client
 		// that lost its approval or its role while the command waited starts nothing any more.
-		q := queuedJob{verb: verb, scope: scope, by: by, outsideWindow: c.Reason, start: func() (*SentJob, AdminCode) {
+		q := queuedJob{verb: verb, scope: scope, by: by, outsideWindow: c.Reason, accept: accept, start: func() (*SentJob, AdminCode) {
 			client, ok := s.approvedClient(sess)
 			switch {
 			case !ok:

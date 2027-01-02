@@ -216,6 +216,46 @@ func TestBackupConfigIssues(t *testing.T) {
 	}
 }
 
+// A guest's entry may name its own hypervisor (ADR-0293); the others keep before_install's.
+func TestBackupHypervisorPerGuest(t *testing.T) {
+	now := time.Date(2026, 12, 28, 20, 0, 0, 0, time.UTC)
+	cfg := backupConfig(t, newFakePBS(t, nil))
+	cfg.BeforeInstall = &BeforeInstall{Hypervisor: "india"}
+	cfg.Guests[1].Hypervisor = "juliett" // foxtrot, ct/302
+	if issues := cfg.check(func(string) bool { return true }); len(issues) != 0 {
+		t.Fatalf("good config: %v", issues)
+	}
+	b, err := NewBackups(cfg, func() time.Time { return now })
+	if err != nil {
+		t.Fatal(err)
+	}
+	for node, want := range map[string]string{"golf": "india", "foxtrot": "juliett", "charlie": "", "unknown": ""} {
+		if got, v := b.HypervisorFor(node), b.View(node, now, nil); got != want || v.BeforeInstall != want {
+			t.Errorf("%s: %q, view %q; want %q", node, got, v.BeforeInstall, want)
+		}
+	}
+
+	for name, c := range map[string]struct {
+		change func(*BackupConfig)
+		want   string
+	}{
+		"no node name":           {func(b *BackupConfig) { b.Guests[1].Hypervisor = "-x" }, "guests[1].hypervisor: \"-x\" is not a node name"},
+		"no before_install":      {func(b *BackupConfig) { b.BeforeInstall = nil }, "guests[1].hypervisor: has no effect without before_install"},
+		"a guest without backup": {func(b *BackupConfig) { b.Guests[2].Hypervisor = "juliett" }, "guests[2].hypervisor: only a guest"},
+		"a host group": {func(b *BackupConfig) { b.Guests[1].Group = "host/foxtrot" },
+			"guests[1].hypervisor: only a guest"},
+		"a guest as hypervisor": {func(b *BackupConfig) { b.Guests[1].Hypervisor = "golf" }, "golf is a guest itself"},
+		"itself":                {func(b *BackupConfig) { b.Guests[1].Hypervisor = "foxtrot" }, "foxtrot is a guest itself"},
+	} {
+		bad := cfg
+		bad.Guests = slices.Clone(cfg.Guests)
+		c.change(&bad)
+		if issues := bad.check(func(string) bool { return true }); len(issues) != 1 || !strings.Contains(issues[0], c.want) {
+			t.Errorf("%s: %q, want only %q", name, issues, c.want)
+		}
+	}
+}
+
 // With before_install a guest of the hypervisor gets a fresh backup first (ADR-0096): the age of its last backup no
 // longer stops the install, but PBS must answer. Hosts without a vm/ or ct/ group keep the age check.
 func TestBackupBeforeInstallGate(t *testing.T) {

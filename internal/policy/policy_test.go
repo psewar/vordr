@@ -173,6 +173,7 @@ func TestIssues(t *testing.T) {
 		"pkg scope in install":           "install: {allowed_scopes: ['pkg:npm-global'], default_scope: 'pkg:npm-global'}\n",
 		"update pattern with shell":      "packages: {update: ['npm-global; rm']}\n",
 		"allow_scripts bad pattern":      "packages: {allow_scripts: ['[x']}\n",
+		"weigh_findings bad pattern":     "packages: {weigh_findings: ['[x']}\n",
 	}
 	for name, raw := range cases {
 		t.Run(name, func(t *testing.T) {

@@ -15,6 +15,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.translation import async_get_translations
 
 from .const import CODES, DOMAIN, REASONS
+from .software import software_list
 
 # Keys of the problem texts: repair issue "problem_<key>" (title, description) and the values of the problem sensor's
 # next_step attribute. A reason that comes with a result code (check_failed, a failed run) uses the code, since what
@@ -139,7 +140,7 @@ def placeholders(
     node: str, problem: dict[str, Any], limits: dict[str, Any] | None, host: dict[str, Any] | None = None
 ) -> dict[str, str]:
     """Everything a problem text may name. All of them always: a text that names one we left out would not render.
-    host: the host view, for the packages a package problem names."""
+    host: the host view, for the packages and the software a problem names."""
     lim = limits or {}
     code = problem.get("check_failed_code") if problem.get("reason") == "check_failed" else problem.get("reason")
     return {
@@ -150,6 +151,7 @@ def placeholders(
         "reboot_days": str(lim.get("reboot_pending_after_days", "?")),
         "no_report_hours": str(lim.get("no_report_after_hours", "?")),
         "packages": package_list(host, problem.get("reason") == "malicious_package"),
+        "software": software_list(host),
     }
 
 

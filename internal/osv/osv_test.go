@@ -3,6 +3,9 @@ package osv
 import (
 	"archive/zip"
 	"bytes"
+	"compress/gzip"
+	"encoding/gob"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -274,5 +277,119 @@ func TestUnorderableVersionsStayUndecided(t *testing.T) {
 	db.Packages["vim"][0].Ranges = [][]Event{{{Kind: Introduced, Version: "8.2.0015-r0"}, {Kind: Fixed, Version: "8.2.002-r0"}}}
 	if found, undecided = db.Lookup("vim", "9.0-r0"); len(found) != 0 || undecided != 1 {
 		t.Errorf("bounds without an order: found %+v, undecided %d", found, undecided)
+	}
+}
+
+// largest records the longest single write; gob writes a message with one.
+type largest struct{ one, all int }
+
+func (l *largest) Write(p []byte) (int, error) {
+	l.one, l.all = max(l.one, len(p)), l.all+len(p)
+	return len(p), nil
+}
+
+// gob holds a whole message in memory, so the index is written package by package (ADR-0287).
+func TestSaveWritesPackageByPackage(t *testing.T) {
+	db := &DB{Ecosystem: "Debian:13", Packages: map[string][]Affected{}}
+	for i := range 200 {
+		db.Packages[fmt.Sprintf("package-%d", i)] = []Affected{{ID: fmt.Sprintf("DEBIAN-CVE-2026-%d", i),
+			Versions: slices.Repeat([]string{"1.2.3-4+deb13u1"}, 100)}}
+	}
+	var l largest
+	if err := db.encode(gob.NewEncoder(&l)); err != nil {
+		t.Fatal(err)
+	}
+	if l.one*50 > l.all {
+		t.Errorf("one message has %d of %d bytes", l.one, l.all)
+	}
+	if len(db.Packages) != 200 {
+		t.Errorf("writing changed the index: %d packages", len(db.Packages))
+	}
+}
+
+func TestLoadRefusesWhatIsNoWholeIndex(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "npm.idx")
+	write := func(messages ...any) {
+		var buf bytes.Buffer
+		zw := gzip.NewWriter(&buf)
+		enc := gob.NewEncoder(zw)
+		for _, m := range messages {
+			if err := enc.Encode(m); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := zw.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, buf.Bytes(), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	head := &DB{Ecosystem: versions.Npm, Entries: 2}
+	one := storedPackage{Name: "chalk", Affected: []Affected{{ID: "MAL-1", All: true}}}
+	write(stored{Version: IndexVersion, DB: head, Packages: 2}, one)
+	if _, _, err := Load(path); err == nil {
+		t.Error("an index with a package missing loads")
+	}
+	// Index version 2: everything in one message.
+	write(struct {
+		Version int
+		DB      *DB
+	}{2, &DB{Ecosystem: versions.Npm, Packages: map[string][]Affected{"chalk": one.Affected}}})
+	if db, current, err := Load(path); err != nil || current || db != nil {
+		t.Errorf("an index of version 2: %v, current %v, %v; want it rebuilt", db, current, err)
+	}
+	write(stored{Version: IndexVersion, DB: head, Packages: 1}, one)
+	if db, current, err := Load(path); err != nil || !current || len(db.Packages) != 1 {
+		t.Errorf("a whole index: current %v, %v", current, err)
+	}
+}
+
+// Listed versions a range covers are left out of the index, and every lookup answers as with them (ADR-0287).
+func TestListedVersionsTheRangesCover(t *testing.T) {
+	ranges := [][]Event{{{Kind: Introduced, Version: "0"}, {Kind: Fixed, Version: "2.0-1"}},
+		{{Kind: Introduced, Version: "3.0-1"}, {Kind: LastAffected, Version: "3.2-1"}}}
+	listed := []string{"1.0-1", "1.0-1+b1", "2.0-1~rc1", "2.0-1", "2.5-1", "3.0-1", "3.2-1", "3.2-2", "not a version"}
+	left := []string{"2.0-1", "2.5-1", "3.2-2", "not a version"} // outside every range, or without an order
+	if got := uncovered("Debian:13", ranges, listed); !slices.Equal(got, left) {
+		t.Errorf("left %q, want %q", got, left)
+	}
+	if got := uncovered("Debian:13", nil, listed); !slices.Equal(got, listed) {
+		t.Errorf("without a range: left %q", got)
+	}
+	if got := uncovered("Alpine:v3.23", [][]Event{{{Kind: Introduced, Version: "0"}, {Kind: Fixed, Version: "2.0-r0"}}},
+		[]string{"1.0-r0"}); len(got) != 1 {
+		t.Errorf("Alpine: left %q, want the list as it is", got)
+	}
+	db := func(v []string) *DB {
+		return &DB{Ecosystem: "Debian:13", Packages: map[string][]Affected{"p": {{ID: "DEBIAN-CVE-2026-1", Ranges: ranges, Versions: v}}}}
+	}
+	whole, short := db(listed), db(uncovered("Debian:13", ranges, listed))
+	for _, v := range append([]string{"0", "0:1.0-1", "1.9-9", "2.0-2", "2.9-1", "3.1-1", "4.0-1", "also none!"}, listed...) {
+		a, undecidedA := whole.Lookup("p", v)
+		b, undecidedB := short.Lookup("p", v)
+		if !slices.Equal(ids(a), ids(b)) || undecidedA != undecidedB {
+			t.Errorf("%s: %v (%d undecided) with the whole list, %v (%d) without", v, ids(a), undecidedA, ids(b), undecidedB)
+		}
+	}
+}
+
+// Build leaves them out as well, for every entry of a dump.
+func TestBuildLeavesCoveredVersionsOut(t *testing.T) {
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	w, _ := zw.Create("DEBIAN-CVE-2026-2.json")
+	_, _ = w.Write([]byte(`{"id": "DEBIAN-CVE-2026-2", "modified": "2026-01-01T00:00:00Z", "affected": [{"package":
+		{"ecosystem": "Debian:13", "name": "p"}, "ranges": [{"type": "ECOSYSTEM", "events": [{"introduced": "0"},
+		{"fixed": "2.0-1"}]}], "versions": ["1.0-1", "1.1-1", "2.1-1"]}]}`))
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	db, _, err := Build(bytes.NewReader(buf.Bytes()), int64(buf.Len()), "Debian:13", time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := db.Packages["p"][0].Versions; !slices.Equal(got, []string{"2.1-1"}) {
+		t.Errorf("kept %q, want the one outside the range", got)
 	}
 }

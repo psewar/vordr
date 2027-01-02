@@ -1170,13 +1170,16 @@ def every_entity_view(node: str, may_install: bool) -> dict[str, Any]:
         "apps": [{"id": "gitlab", "name": "GitLab"}],
     }
     location = {"id": "npm-global", "kind": "npm-global", "ecosystem": "npm", "path": "/n", "packages": 1}
+    device = {"name": f"Vördr {node}", "model": "TestOS 1", "agent_version": "1.0", "hardware": {"model": "Server 100"}}
     return host_view(
         node,
+        device=device,
         capabilities=caps,
         agent_release="1.1",
         backup={"state": "ok", "last": "2026-10-28T23:00:00Z", "group": "ct/302", "max_age_hours": 26},
         packages={**packages_view(0, 0, []), "locations": [location], "outdated": 0, "updates": []},
         containers={"checked_at": "2026-10-29T00:00:00Z", "images": 1, "outdated": 0, "ready": 0},
+        software={"read_at": "2026-10-29T00:00:00Z", "kinds": ["container"], "entries": []},
         readings={
             "checked_at": "2026-10-29T00:00:00Z",
             "volumes": [{"id": "system", "path": "/", "state": "ok", "size": 9, "free": 5, "low": 1}],
@@ -1200,6 +1203,7 @@ HOST_CATEGORIES = {
     "sensor.{n}_malicious_packages": None,
     "sensor.{n}_outdated_packages": None,
     "sensor.{n}_outdated_images": None,
+    "sensor.{n}_software_not_running": None,
     "button.{n}_install_security": None,
     "button.{n}_reboot": None,
     "button.{n}_install_app_gitlab": None,
@@ -1207,6 +1211,7 @@ HOST_CATEGORIES = {
     "binary_sensor.{n}_online": DIAGNOSTIC,
     "sensor.{n}_last_report": DIAGNOSTIC,
     "sensor.{n}_last_backup": DIAGNOSTIC,
+    "sensor.{n}_hardware": DIAGNOSTIC,
     # measured in passing
     "sensor.{n}_free_system": DIAGNOSTIC,
     "sensor.{n}_folder_logs": DIAGNOSTIC,

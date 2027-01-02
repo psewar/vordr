@@ -5,9 +5,9 @@ name at the hub and the ids of the pip/npm locations (which carry user names) be
 location-1, ... in the order of the names, client), so the structure stays readable. Paths on the hosts, image
 repositories with their registry, log excerpts and log files, and free text (the reason of a run outside its window, the
 reason a host is exempt from backups, the names of watched folders) are redacted; the ids an operator gave volumes and
-folders become volume-1, folder-1, ... per host. Counts, codes, versions, package names and fingerprints stay: they
-are what a diagnosis needs. Home Assistant adds the repair issues to the download itself, with their ids, which name
-the host; this module does not write that part.
+folders become volume-1, folder-1, ... per host, the names of containers and services container-1, service-2, ...
+Counts, codes, versions, package names and fingerprints stay: they are what a diagnosis needs. Home Assistant adds the
+repair issues to the download itself, with their ids, which name the host; this module does not write that part.
 """
 
 from __future__ import annotations
@@ -124,6 +124,21 @@ def _readings(view: Any) -> Any:
     return {**view, "readings": out}
 
 
+def _software(view: Any) -> Any:
+    """A host view whose software has no names: containers and services become container-1, service-1, ... per host.
+    States, times and counts stay."""
+    report = view.get("software") if isinstance(view, dict) else None
+    if not isinstance(report, dict):
+        return view
+    found = report.get("entries")
+    out = []
+    for i, entry in enumerate((e for e in (found if isinstance(found, list) else []) if isinstance(e, dict)), start=1):
+        kind = "service" if entry.get("kind") == "service" else "container"
+        names = {k: REDACTED for k in ("description", "project", "service", "image") if entry.get(k)}
+        out.append({**entry, "name": f"{kind}-{i}", **names})
+    return {**view, "software": {**report, "entries": out}}
+
+
 def placeholders(hosts: dict[str, Any], hub: dict[str, Any], client: str) -> dict[str, str]:
     """host-1, host-2, ... for the hosts and those waiting for approval, location-1, ... for the pip/npm locations, in
     the order of their names; client for this Home Assistant's name at the hub."""
@@ -160,5 +175,5 @@ async def async_get_config_entry_diagnostics(hass: HomeAssistant, entry: VordrCo
         "reason": data.reason,
         "synced": data.synced,
         "hub": scrub.data(hub),
-        "hosts": {scrub.name(node): scrub.data(_readings(view)) for node, view in data.hosts.items()},
+        "hosts": {scrub.name(node): scrub.data(_software(_readings(view))) for node, view in data.hosts.items()},
     }

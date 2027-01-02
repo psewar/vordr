@@ -26,6 +26,7 @@ import (
 	"github.com/psewar/vordr/internal/live"
 	"github.com/psewar/vordr/internal/protocol"
 	"github.com/psewar/vordr/internal/secinv"
+	"github.com/psewar/vordr/internal/software"
 	"github.com/psewar/vordr/internal/source/winget"
 )
 
@@ -65,6 +66,8 @@ type Config struct {
 	// Live: what the host shows while someone watches it (ADR-0256), and what may be started and stopped there
 	// (ADR-0257). Off by default.
 	Live live.Config `yaml:"live"`
+	// Software: the containers and services whose state the host reports (ADR-0288). Nothing by default.
+	Software software.Config `yaml:"software"`
 }
 
 // Detection: Enabled turns the reading on (Windows only). MaxEventsPerMinute is the budget: what comes beyond it in a
@@ -233,6 +236,10 @@ type Packages struct {
 	// runs as can change what it starts (ADR-0282), each with the reason. One location per entry, by its id: no
 	// pattern, so that no entry covers a location nobody looked at.
 	UpdateWritableByOthers []WriterException `yaml:"update_writable_by_others"`
+	// WeighFindings: locations of Update whose updates may bring known vulnerabilities, weighed by the hub against those
+	// installed (ADR-0292): by themselves when the location has every one already, after a person's decision when none
+	// is worse. None by default: one flagged version stops the update.
+	WeighFindings []string `yaml:"weigh_findings"`
 	// Containers: also report the images of the running containers, read from the container engine's socket, and -
 	// with outdated - ask their registries, anonymously, whether a tag was rebuilt or a newer tag of the same form
 	// exists (ADR-0113). Default off: it is new network traffic from the host. Only reported, never updated.
@@ -940,6 +947,21 @@ func (c *Config) Validate() []Issue {
 	for _, i := range c.Live.Validate(goos) {
 		add("live."+i.Field, "%s", i.Text)
 	}
+	for _, i := range c.Software.Validate(goos) {
+		add("software."+i.Field, "%s", i.Text)
+	}
+	if c.Target != nil && c.Target.Driver != "pfsense" && len(c.Software.Services) > 0 {
+		add("software.services", "for an appliance only with the driver pfsense, whose device lists its services "+
+			"(ADR-0290); those of the host the instance runs on belong in that host's own agent.yaml")
+	}
+	if c.Target != nil && c.Software.Containers && (!c.Target.FromFiles() || c.Packages.ContainerEngine == "") {
+		add("software.containers", "for an appliance only with packages.containers and packages.container_engine: its "+
+			"containers are read through an allowlist proxy (ADR-0272)")
+	}
+	if c.Software.Problem && c.Packages.ContainerEngine != "" {
+		add("software.problem", "not with packages.container_engine: the proxy shows running containers only, without "+
+			"their health")
+	}
 	out = append(out, c.Storage.validate()...)
 	for i, f := range c.Storage.Folders {
 		if f.AutoRemove && f.RemoveOld && c.Install.Window == nil {
@@ -954,7 +976,8 @@ func (c *Config) Validate() []Issue {
 		}
 	}
 	for field, list := range map[string][]string{"packages.update": c.Packages.Update,
-		"packages.allow_scripts": c.Packages.AllowScripts, "packages.allow_sdist": c.Packages.AllowSdist} {
+		"packages.allow_scripts": c.Packages.AllowScripts, "packages.allow_sdist": c.Packages.AllowSdist,
+		"packages.weigh_findings": c.Packages.WeighFindings} {
 		for _, p := range list {
 			if _, err := path.Match(p, "x"); err != nil || !locationPattern.MatchString(p) {
 				add(field, "%q is not a location id or pattern (lowercase letters, digits, '_', '-', '*')", p)
@@ -1204,9 +1227,10 @@ func (c *Config) validateInstance() []Issue {
 		if p.DetectOn() {
 			add("packages.detect", "the inventory holds the device's images only - leave detect out")
 		}
-		if len(p.Locations) > 0 || len(p.Update) > 0 || len(p.AllowScripts) > 0 || len(p.AllowSdist) > 0 {
-			add("packages", "the inventory holds the device's images only - leave locations, update, allow_scripts "+
-				"and allow_sdist out")
+		if len(p.Locations) > 0 || len(p.Update) > 0 || len(p.AllowScripts) > 0 || len(p.AllowSdist) > 0 ||
+			len(p.WeighFindings) > 0 {
+			add("packages", "the inventory holds the device's images only - leave locations, update, allow_scripts, "+
+				"allow_sdist and weigh_findings out")
 		}
 	case p.InventoryOn():
 		add("packages.inventory", "an instance reports its appliance, not the container's packages - leave it out")

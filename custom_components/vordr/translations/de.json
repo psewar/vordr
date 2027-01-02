@@ -274,6 +274,7 @@
               "malicious_package": "Schädliches Paket installiert",
               "vulnerable_package": "Verwundbares Paket installiert",
               "view_too_large": "Meldet mehr, als die Leitstelle weitergibt",
+              "software_not_running": "Ein Container oder Dienst läuft nicht",
               "ok_reboot_required": "OK, Neustart nötig",
               "rejected_invalid_job": "Abgelehnt: ungültiger Auftrag",
               "rejected_scope_not_allowed": "Abgelehnt: Umfang nicht erlaubt",
@@ -292,6 +293,7 @@
               "precheck_hash_mismatch": "Installer passt nicht zu seinem Hash",
               "precheck_would_remove_packages": "Würde Pakete entfernen",
               "precheck_version_flagged": "Version von OSV markiert",
+              "precheck_decision_needed": "Update braucht einen Entscheid",
               "precheck_version_too_new": "Version zu neu",
               "precheck_vetting_unavailable": "Leitstelle konnte den Plan nicht prüfen",
               "precheck_not_from_registry": "Paket nicht aus der Registry",
@@ -326,6 +328,7 @@
               "malicious_package": "Paket entfernen und den Rechner als kompromittiert behandeln",
               "vulnerable_package": "Paket auf eine behobene Version aktualisieren",
               "view_too_large": "Ereignisprotokoll der Leitstelle lesen (host_view_cut) und den Host prüfen",
+              "software_not_running": "Die ausgefallenen Container und Dienste ansehen und wieder starten",
               "ok_reboot_required": "Neustart im Fenster oder per Knopf",
               "rejected_invalid_job": "Leitstelle und Uhrzeit prüfen – das kann auf einen Angriff hinweisen",
               "rejected_scope_not_allowed": "Richtlinie des Hosts prüfen",
@@ -344,6 +347,7 @@
               "precheck_hash_mismatch": "Auf ein korrigiertes Paketmanifest warten; hat der Herausgeber die Datei nicht ersetzt, prüfen, woher sie stammt",
               "precheck_would_remove_packages": "Von Hand entscheiden: das Update würde Pakete entfernen",
               "precheck_version_flagged": "OSV-Eintrag ansehen und auf eine behobene Version warten",
+              "precheck_decision_needed": "Die Schwachstellen in der eigenen Reparatur des Updates vergleichen und dort entscheiden",
               "precheck_version_too_new": "Warten, bis das Release alt genug ist",
               "precheck_vetting_unavailable": "Schwachstellendaten der Leitstelle prüfen",
               "precheck_not_from_registry": "Ansehen, wohin die Abhängigkeit zeigt; einen solchen Ort von Hand aktualisieren",
@@ -396,6 +400,7 @@
               "precheck_hash_mismatch": "Installer passt nicht zu seinem Hash",
               "precheck_would_remove_packages": "Würde Pakete entfernen",
               "precheck_version_flagged": "Version von OSV markiert",
+              "precheck_decision_needed": "Update braucht einen Entscheid",
               "precheck_version_too_new": "Version zu neu",
               "precheck_vetting_unavailable": "Leitstelle konnte den Plan nicht prüfen",
               "precheck_not_from_registry": "Paket nicht aus der Registry",
@@ -441,6 +446,15 @@
     },
     "sensor": {
       "last_report": { "name": "Letzte Meldung" },
+      "hardware": {
+        "name": "Hardware",
+        "state_attributes": {
+          "vendor": { "name": "Hersteller" },
+          "model": { "name": "Modell" },
+          "cpu": { "name": "Prozessor" },
+          "memory": { "name": "Arbeitsspeicher (Bytes)" }
+        }
+      },
       "last_backup": {
         "name": "Letztes Backup",
         "state_attributes": {
@@ -488,6 +502,7 @@
           "precheck_hash_mismatch": "Installer passt nicht zu seinem Hash",
           "precheck_would_remove_packages": "Würde Pakete entfernen",
           "precheck_version_flagged": "Version von OSV markiert",
+          "precheck_decision_needed": "Update braucht einen Entscheid",
           "precheck_version_too_new": "Version zu neu",
           "precheck_vetting_unavailable": "Leitstelle konnte den Plan nicht prüfen",
           "precheck_not_from_registry": "Paket nicht aus der Registry",
@@ -571,6 +586,7 @@
       "malicious_packages": { "name": "Schädliche Pakete" },
       "outdated_packages": { "name": "Veraltete Pakete" },
       "outdated_images": { "name": "Veraltete Images" },
+      "software_not_running": { "name": "Software läuft nicht" },
       "free_space": {
         "name": "Freier Platz {volume}",
         "state_attributes": {
@@ -957,6 +973,36 @@
         }
       }
     },
+    "accept_findings": {
+      "title": "Vördr: Entscheid zu einem Update auf {node}",
+      "fix_flow": {
+        "step": {
+          "confirm": {
+            "title": "{update} auf {node} trotzdem aktualisieren?",
+            "description": "Das Update von {update} auf {node} bringt bekannte Schwachstellen, die dort noch nicht sind: {count} neue, {closed} geschlossene, {installed} sind jetzt installiert.\n\nNeu: {new}.\n\nKeine davon ist schwerer eingestuft oder wird wahrscheinlicher ausgenutzt als die schlimmste, die jetzt installiert ist ({worst}), keine wird nachweislich ausgenutzt, und keine ist Schadsoftware. EPSS ist die geschätzte Wahrscheinlichkeit, dass eine Schwachstelle in den nächsten 30 Tagen irgendwo ausgenutzt wird; ob sie auf {node} erreichbar ist, sagt der Wert nicht.\n\nDas Update jetzt installieren, auch ausserhalb des Fensters, mit Backup-Prüfung und Mindestabstand wie immer? Das gilt genau für diese Schwachstellen: Bringt das Update bis dahin eine weitere, wird nichts installiert, und Vördr fragt nochmals.",
+            "submit": "Trotzdem installieren"
+          }
+        },
+        "abort": {
+          "hub_not_connected": "Home Assistant ist gerade nicht mit der Vördr-Leitstelle verbunden. Bitte später noch einmal versuchen.",
+          "host_gone": "Die Leitstelle kennt {node} nicht mehr.",
+          "no_longer_needed": "Vördr fragt nicht mehr nach diesem Update auf {node}: Es wurde installiert, oder seine Schwachstellen oder die installierten Pakete haben sich geändert.",
+          "command_refused": "Die Leitstelle hat den Install auf {node} abgelehnt (Code {code}).",
+          "command_refused_role_forbids": "Die Leitstelle hat den Install auf {node} abgelehnt: Dieses Home Assistant darf ihn nicht auslösen - seine Rolle an der Leitstelle erlaubt es nicht (vordr-hub client-role).",
+          "command_refused_outside_window": "Die Leitstelle hat den Install auf {node} abgelehnt: Das Fenster des Hosts ist zu, und sein Agent ist zu alt, um ausserhalb davon zu installieren. Agent aktualisieren oder das Fenster abwarten.",
+          "command_refused_rate_limited": "Die Leitstelle hat den Install auf {node} abgelehnt: Sein letzter Lauf ist weniger lang her als sein Mindestabstand (install.min_interval_h). Wieder möglich ab {next}.",
+          "command_refused_backup_stale": "Die Leitstelle hat den Install auf {node} abgelehnt: Das letzte Backup ({group}) ist {age} h alt, erlaubt sind {max} h. Erst sichern, dann installieren.",
+          "command_refused_backup_missing": "Die Leitstelle hat den Install auf {node} abgelehnt: PBS hat kein Backup in {group}.",
+          "command_refused_backup_unreachable": "Die Leitstelle hat den Install auf {node} abgelehnt: Proxmox Backup Server antwortet nicht, das Backup ist nicht prüfbar.",
+          "command_refused_backup_unmapped": "Die Leitstelle hat den Install auf {node} abgelehnt: In hub.yaml ist für diesen Host keine PBS-Gruppe eingetragen (backup.guests).",
+          "command_refused_backup_host_unknown": "Die Leitstelle hat den Install auf {node} abgelehnt: Das Backup vor der Installation macht {hypervisor}, und diesen Host kennt die Leitstelle nicht. before_install in hub.yaml prüfen.",
+          "command_refused_backup_host_not_approved": "Die Leitstelle hat den Install auf {node} abgelehnt: Das Backup vor der Installation macht {hypervisor}, und dessen Agent ist an der Leitstelle nicht freigegeben.",
+          "command_refused_backup_host_no_guest_backup": "Die Leitstelle hat den Install auf {node} abgelehnt: Das Backup vor der Installation macht {hypervisor}, und dessen Agent macht keine Backups: In seiner agent.yaml fehlt guest_backup, oder der Agent ist zu alt.",
+          "command_refused_backup_host_offline": "Die Leitstelle hat den Install auf {node} abgelehnt: Das Backup vor der Installation macht {hypervisor}, und dessen Agent ist offline. Installieren, sobald er wieder da ist.",
+          "command_refused_backup_host_unavailable": "Die Leitstelle hat den Install auf {node} abgelehnt: Das Backup vor der Installation macht {hypervisor}, und dessen Agent ist nicht da (offline, nicht freigegeben oder ohne guest_backup)."
+        }
+      }
+    },
     "hold_release": {
       "title": "Vördr: {node} bietet {release} nur in einem anderen Zweig an",
       "fix_flow": {
@@ -1008,6 +1054,10 @@
     "problem_view_too_large": {
       "title": "Vördr: {node} meldet mehr, als die Leitstelle weitergibt",
       "description": "Was dieser Host meldet, ergibt eine Ansicht, die grösser ist, als die Leitstelle an Home Assistant schickt. Damit die anderen Hosts sichtbar bleiben, lässt die Leitstelle weg, was {node} meldet: seine Updates, sein Neustartbedarf, seine Pakete und seine Befunde sind hier unbekannt, bis seine Meldungen kleiner sind. Was ein Host meldet, bleibt weit unter dieser Grenze.\n\nNächster Schritt: Ereignisprotokoll der Leitstelle lesen (host_view_cut) und den Host prüfen."
+    },
+    "problem_software_not_running": {
+      "title": "Vördr: Software läuft nicht auf {node}",
+      "description": "Diese Container oder Dienste auf {node} sollten laufen und tun es nicht, oder ihre Zustandsprüfung schlägt fehl: {software}. Die agent.yaml des Hosts sagt, dass das ein Problem ist (`software.problem`).\n\nNächster Schritt: Die ausgefallenen Container und Dienste ansehen und wieder starten. Auf dem Host zeigt `vordr-agent software` ihren Zustand. Dieser Hinweis verschwindet, sobald sie laufen."
     },
     "problem_ok_reboot_required": {
       "title": "Vördr: Update-Problem auf {node}",
@@ -1080,6 +1130,10 @@
     "problem_precheck_version_flagged": {
       "title": "Vördr: Update-Problem auf {node}",
       "description": "Version von OSV markiert.\n\nNächster Schritt: OSV-Eintrag ansehen und auf eine behobene Version warten."
+    },
+    "problem_precheck_decision_needed": {
+      "title": "Vördr: Update-Problem auf {node}",
+      "description": "Update braucht einen Entscheid.\n\nNächster Schritt: Die Schwachstellen in der eigenen Reparatur des Updates vergleichen und dort entscheiden."
     },
     "problem_precheck_version_too_new": {
       "title": "Vördr: Update-Problem auf {node}",

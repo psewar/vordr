@@ -41,13 +41,15 @@ backup:
       group: vm/301
     - node: example-ct
       group: ct/302
+      # hypervisor: example-hypervisor-2  # only when it does not run on before_install.hypervisor (ADR-0293)
     - node: example-nas                 # an appliance behind a proxy agent (ADR-0090): the age comes from the
       config_backup: true               # config_backup_at its agent reports, PBS is not asked
     - node: example-device
       without: "physical host, no guest backup"  # shown in Home Assistant; installs need no backup there
   before_install:                       # optional (ADR-0096): every vm/ and ct/ guest gets a fresh backup right
     hypervisor: example-hypervisor      # before it installs, made by this node's agent (guest_backup in its
-                                        # agent.yaml); host/ groups keep the age check
+                                        # agent.yaml); host/ groups keep the age check. A guest on another
+                                        # hypervisor names it in its entry above
 
 # Optional agent self-update: the operator signs a release away from the hub and puts manifest.json, manifest.sig,
 # manifest.hybrid.sig, manifest.hybrid.key and the binaries into <state_dir>/agent. Agents install only what the operator key in their own agent.yaml signed.

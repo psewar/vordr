@@ -148,6 +148,11 @@ func main() {
 				"%d guest(s)\n", b.MaxAgeHours, b.PBSURL, b.Datastore, len(b.Guests))
 			if bi := b.BeforeInstall; bi != nil {
 				fmt.Printf("       before each install of a vm/ or ct/ guest: a fresh backup by %s's agent\n", bi.Hypervisor)
+				for _, g := range b.Guests {
+					if g.Hypervisor != "" {
+						fmt.Printf("       %s: by %s's agent instead\n", g.Node, g.Hypervisor)
+					}
+				}
 			}
 		} else {
 			fmt.Printf("       backup check: off (no backup section) - installs do not wait for a backup\n")
@@ -378,6 +383,9 @@ func run(cfg hub.Config) int {
 	go srv.Packages.Run(context.Background(), srv.ViewsChanged)
 	if srv.Readings, err = hub.NewHostReadings(cfg.StateDir, logger); err != nil {
 		return fail("readings", err)
+	}
+	if srv.Software, err = hub.NewHostSoftware(cfg.StateDir, logger); err != nil {
+		return fail("software", err)
 	}
 	if cfg.Detection != nil {
 		if srv.Detection, err = hub.NewDetection(cfg.StateDir, *cfg.Detection, time.Now, logger); err != nil {

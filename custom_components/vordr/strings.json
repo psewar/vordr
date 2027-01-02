@@ -274,6 +274,7 @@
               "malicious_package": "Malicious package installed",
               "vulnerable_package": "Vulnerable package installed",
               "view_too_large": "Reports more than the hub passes on",
+              "software_not_running": "A container or service does not run",
               "ok_reboot_required": "OK, reboot required",
               "rejected_invalid_job": "Rejected: invalid job",
               "rejected_scope_not_allowed": "Rejected: scope not allowed",
@@ -292,6 +293,7 @@
               "precheck_hash_mismatch": "Installer does not match its hash",
               "precheck_would_remove_packages": "Would remove packages",
               "precheck_version_flagged": "Version flagged by OSV",
+              "precheck_decision_needed": "Update needs a decision",
               "precheck_version_too_new": "Version too new",
               "precheck_vetting_unavailable": "Hub could not check the plan",
               "precheck_not_from_registry": "Package not from the registry",
@@ -326,6 +328,7 @@
               "malicious_package": "Remove the package and treat the host as compromised",
               "vulnerable_package": "Update the package to a fixed version",
               "view_too_large": "Read the hub's event log (host_view_cut) and check the host",
+              "software_not_running": "Look at the containers and services that are down and start them again",
               "ok_reboot_required": "Reboot within the window or with the button",
               "rejected_invalid_job": "Check the hub and the clock – this may point to an attack",
               "rejected_scope_not_allowed": "Check the host policy",
@@ -344,6 +347,7 @@
               "precheck_hash_mismatch": "Wait for a corrected package manifest; if the publisher did not replace the file, check where it comes from",
               "precheck_would_remove_packages": "Decide by hand: the update would remove packages",
               "precheck_version_flagged": "Look at the OSV entry and wait for a fixed version",
+              "precheck_decision_needed": "Compare the vulnerabilities in the update's own repair and decide there",
               "precheck_version_too_new": "Wait until the release is old enough",
               "precheck_vetting_unavailable": "Check the hub's vulnerability data",
               "precheck_not_from_registry": "Look at where the dependency points; update such a location by hand",
@@ -396,6 +400,7 @@
               "precheck_hash_mismatch": "Installer does not match its hash",
               "precheck_would_remove_packages": "Would remove packages",
               "precheck_version_flagged": "Version flagged by OSV",
+              "precheck_decision_needed": "Update needs a decision",
               "precheck_version_too_new": "Version too new",
               "precheck_vetting_unavailable": "Hub could not check the plan",
               "precheck_not_from_registry": "Package not from the registry",
@@ -441,6 +446,15 @@
     },
     "sensor": {
       "last_report": { "name": "Last report" },
+      "hardware": {
+        "name": "Hardware",
+        "state_attributes": {
+          "vendor": { "name": "Manufacturer" },
+          "model": { "name": "Model" },
+          "cpu": { "name": "Processor" },
+          "memory": { "name": "Memory (bytes)" }
+        }
+      },
       "last_backup": {
         "name": "Last backup",
         "state_attributes": {
@@ -488,6 +502,7 @@
           "precheck_hash_mismatch": "Installer does not match its hash",
           "precheck_would_remove_packages": "Would remove packages",
           "precheck_version_flagged": "Version flagged by OSV",
+          "precheck_decision_needed": "Update needs a decision",
           "precheck_version_too_new": "Version too new",
           "precheck_vetting_unavailable": "Hub could not check the plan",
           "precheck_not_from_registry": "Package not from the registry",
@@ -571,6 +586,7 @@
       "malicious_packages": { "name": "Malicious packages" },
       "outdated_packages": { "name": "Outdated packages" },
       "outdated_images": { "name": "Outdated images" },
+      "software_not_running": { "name": "Software not running" },
       "free_space": {
         "name": "Free space {volume}",
         "state_attributes": {
@@ -957,6 +973,36 @@
         }
       }
     },
+    "accept_findings": {
+      "title": "Vördr: decide on an update on {node}",
+      "fix_flow": {
+        "step": {
+          "confirm": {
+            "title": "Update {update} on {node} anyway?",
+            "description": "The update of {update} on {node} brings known vulnerabilities that are not there yet: {count} new, {closed} closed, {installed} installed now.\n\nNew: {new}.\n\nNone of them is rated worse or more likely to be exploited than the worst one installed now ({worst}), none is known to be exploited, and none is malware. EPSS is the estimated probability that a vulnerability is exploited somewhere in the next 30 days; it does not say whether it can be reached on {node}.\n\nInstall the update now, also outside the host's window, with the backup check and the minimum interval as always? This holds for exactly these vulnerabilities: should the update bring another one by then, nothing is installed and Vördr asks again.",
+            "submit": "Install anyway"
+          }
+        },
+        "abort": {
+          "hub_not_connected": "Home Assistant is not connected to the Vördr hub right now. Try again once it is.",
+          "host_gone": "The hub no longer knows {node}.",
+          "no_longer_needed": "Vördr no longer asks about this update on {node}: it was installed, or its vulnerabilities or the installed packages changed.",
+          "command_refused": "The hub refused the install on {node} (code {code}).",
+          "command_refused_role_forbids": "The hub refused the install on {node}: this Home Assistant may not start it - its role at the hub does not allow it (vordr-hub client-role).",
+          "command_refused_outside_window": "The hub refused the install on {node}: the host's window is closed, and its agent is too old to install outside it. Update the agent, or wait for the window.",
+          "command_refused_rate_limited": "The hub refused the install on {node}: its last run was less than its minimum interval (install.min_interval_h) ago. Possible again from {next}.",
+          "command_refused_backup_stale": "The hub refused the install on {node}: the last backup ({group}) is {age} h old, at most {max} h are allowed. Back up first, then install.",
+          "command_refused_backup_missing": "The hub refused the install on {node}: PBS has no backup in {group}.",
+          "command_refused_backup_unreachable": "The hub refused the install on {node}: Proxmox Backup Server does not answer, so the backup cannot be checked.",
+          "command_refused_backup_unmapped": "The hub refused the install on {node}: hub.yaml names no PBS group for this host (backup.guests).",
+          "command_refused_backup_host_unknown": "The hub refused the install on {node}: the backup before the install is made by {hypervisor}, and the hub does not know that host. Check before_install in hub.yaml.",
+          "command_refused_backup_host_not_approved": "The hub refused the install on {node}: the backup before the install is made by {hypervisor}, and its agent is not approved at the hub.",
+          "command_refused_backup_host_no_guest_backup": "The hub refused the install on {node}: the backup before the install is made by {hypervisor}, and its agent makes no backups: its agent.yaml has no guest_backup, or the agent is too old.",
+          "command_refused_backup_host_offline": "The hub refused the install on {node}: the backup before the install is made by {hypervisor}, and its agent is offline. Install once it is back.",
+          "command_refused_backup_host_unavailable": "The hub refused the install on {node}: the backup before the install is made by {hypervisor}, and its agent is not there (offline, not approved, or without guest_backup)."
+        }
+      }
+    },
     "hold_release": {
       "title": "Vördr: {node} offers {release} only in another branch",
       "fix_flow": {
@@ -1008,6 +1054,10 @@
     "problem_view_too_large": {
       "title": "Vördr: {node} reports more than the hub passes on",
       "description": "What this host reports makes a view larger than the hub sends to Home Assistant. So that the other hosts stay visible, the hub leaves out what {node} reports: its updates, its need for a reboot, its packages and its findings are unknown here until its reports are smaller. What a host reports stays far below this bound.\n\nNext step: Read the hub's event log (host_view_cut) and check the host."
+    },
+    "problem_software_not_running": {
+      "title": "Vördr: software not running on {node}",
+      "description": "These containers or services on {node} should run and do not, or their health check fails: {software}. The host's agent.yaml says that this is a problem (`software.problem`).\n\nNext step: Look at the containers and services that are down and start them again. On the host, `vordr-agent software` shows their state. This note goes away once they run."
     },
     "problem_ok_reboot_required": {
       "title": "Vördr: update problem on {node}",
@@ -1080,6 +1130,10 @@
     "problem_precheck_version_flagged": {
       "title": "Vördr: update problem on {node}",
       "description": "Version flagged by OSV.\n\nNext step: Look at the OSV entry and wait for a fixed version."
+    },
+    "problem_precheck_decision_needed": {
+      "title": "Vördr: update problem on {node}",
+      "description": "Update needs a decision.\n\nNext step: Compare the vulnerabilities in the update's own repair and decide there."
     },
     "problem_precheck_version_too_new": {
       "title": "Vördr: update problem on {node}",

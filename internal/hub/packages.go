@@ -139,6 +139,9 @@ type Packages struct {
 	// epssSeen: as kevSeen, for the EPSS scores (ADR-0241).
 	epssScores *EPSS
 	epssSeen   *epss.Scores
+	// decisions: per host and scope, the updates a person has to decide on (ADR-0292). In memory only: the next run of
+	// the update asks again.
+	decisions map[string]map[string]decision
 }
 
 // NewPackages loads the inventories and OSV indexes kept in stateDir. cfg nil: no OSV data.
@@ -147,7 +150,7 @@ func NewPackages(stateDir string, cfg *OSVConfig, now func() time.Time, logger *
 		client: &http.Client{Timeout: osvDownloadDeadline}, now: now, log: logger,
 		inv: map[string]*wire.Inventory{}, dbs: map[versions.Ecosystem]*osv.DB{},
 		meta: map[versions.Ecosystem]*osvMeta{}, views: map[string]*wire.PackagesView{},
-		images: map[string]map[string]imageMatch{}}
+		images: map[string]map[string]imageMatch{}, decisions: map[string]map[string]decision{}}
 	for _, d := range []string{p.invDir, p.osvDir} {
 		if err := os.MkdirAll(d, 0o700); err != nil {
 			return nil, err
@@ -236,6 +239,7 @@ func (p *Packages) Forget(node string) {
 	delete(p.inv, node)
 	delete(p.views, node)
 	delete(p.images, node)
+	delete(p.decisions, node)
 	p.mu.Unlock()
 	_ = os.Remove(filepath.Join(p.invDir, node+".json")) // absent already is just as good
 }
@@ -432,6 +436,14 @@ func (p *Packages) KEVView() *wire.KEVView {
 func (p *Packages) Vet(eco versions.Ecosystem, plan []protocol.VetPackage) ([]protocol.VetPackage, string) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	return p.vet(eco, plan)
+}
+
+// undecidedVersion stands in Flagged for an advisory whose order cannot place the version.
+const undecidedVersion = "undecided"
+
+// vet is Vet with p.mu held.
+func (p *Packages) vet(eco versions.Ecosystem, plan []protocol.VetPackage) ([]protocol.VetPackage, string) {
 	db, m := p.dbs[eco], p.meta[eco]
 	switch {
 	case db == nil || m == nil:
@@ -448,7 +460,7 @@ func (p *Packages) Vet(eco versions.Ecosystem, plan []protocol.VetPackage) ([]pr
 			v.Malicious = v.Malicious || f.Malicious
 		}
 		if undecided > 0 { // a version OSV's order cannot place is not clean either
-			v.Flagged = append(v.Flagged, "undecided")
+			v.Flagged = append(v.Flagged, undecidedVersion)
 		}
 		out = append(out, v)
 	}
@@ -759,6 +771,7 @@ func (p *Packages) View(node string) *wire.PackagesView {
 		}
 		v.Updates = updates
 	}
+	v.Decisions = p.decisionViews(node)
 	p.views[node] = v
 	return v
 }

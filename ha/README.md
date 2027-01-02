@@ -29,11 +29,11 @@ integration shows the hub's views and requests commands.
 |---|---|
 | "Vördr-Leitstelle" or "Vördr hub" (system language) | `binary_sensor.vordr_hub_online` (diagnostic), `sensor.vordr_hub_hosts_online`, `_hosts_with_problem`, `_hosts_with_updates`, `_hosts_with_security_updates`, `_hosts_needing_reboot`, `_pending_approvals`, `_connection` (diagnostic) |
 | "Vördr Home Assistant" | `sensor.vordr_ha_updates_ready` "Updates ready": Home Assistant's own updates that Vördr's rules let through now; `sensor.vordr_ha_updates_last_run` "Last run": what Vördr installed last and how it ended; `switch.vordr_ha_updates_paused` "Pause Home Assistant updates". Nothing installs until you switch it on (see below) |
-| "Vördr <node>" per host | `binary_sensor.vordr_<id>_online`, `_problem`, `_reboot_required`; `sensor.vordr_<id>_last_report`, `_last_run`; with a package source `update.vordr_<id>_system`, `sensor.vordr_<id>_pending_updates`, `_security_updates`; buttons depending on capability (`_check`, `_install_security`, `_reboot`, `_install_app_<app>`); `update.vordr_<id>_agent` for the agent, where the hub hands out agent releases; with `packages.containers` `update.vordr_<id>_containers` "Container images", reported; it installs only if agent.yaml allows Compose services (`image:<project>/<service>` in `install.allowed_scopes`), and then only the rebuild of their tag (a single service through the action `vordr.update_image`); "on" only while that install button would take something, so a newer tag or a service not allowed leaves it off; `sensor.vordr_<id>_outdated_images` "Outdated images" counts every outdated image, also those that stay manual (attributes `ready`, `installable`, `updates`); with `Debian` or `Alpine` in `osv.ecosystems` of the hub also known vulnerabilities in the images (attribute `vulnerable`; "on" only if a newer image is available to install, vulnerabilities alone do not turn it on; the summary says per image whether a newer image is ready; reports about the image's kernel do not count and are listed per image as `kernel`); with an agent that measures them, `sensor.vordr_<id>_free_<volume>` "Free space …" per volume, `sensor.vordr_<id>_folder_<folder>` "Folder …" per folder its `agent.yaml` names, and `binary_sensor.vordr_<id>_storage` "Storage", on when one of them is low or over its limit |
+| "Vördr <node>" per host | `binary_sensor.vordr_<id>_online`, `_problem`, `_reboot_required`; `sensor.vordr_<id>_last_report`, `_last_run`; `_hardware` with manufacturer, model, processor and memory where the agent can read them (not in a container); with a package source `update.vordr_<id>_system`, `sensor.vordr_<id>_pending_updates`, `_security_updates`; buttons depending on capability (`_check`, `_install_security`, `_reboot`, `_install_app_<app>`); `update.vordr_<id>_agent` for the agent, where the hub hands out agent releases; with `packages.containers` `update.vordr_<id>_containers` "Container images", reported; it installs only if agent.yaml allows Compose services (`image:<project>/<service>` in `install.allowed_scopes`), and then only the rebuild of their tag (a single service through the action `vordr.update_image`); "on" only while that install button would take something, so a newer tag or a service not allowed leaves it off; `sensor.vordr_<id>_outdated_images` "Outdated images" counts every outdated image, also those that stay manual (attributes `ready`, `installable`, `updates`); with `Debian` or `Alpine` in `osv.ecosystems` of the hub also known vulnerabilities in the images (attribute `vulnerable`; "on" only if a newer image is available to install, vulnerabilities alone do not turn it on; the summary says per image whether a newer image is ready; reports about the image's kernel do not count and are listed per image as `kernel`); with an agent that measures them, `sensor.vordr_<id>_free_<volume>` "Free space …" per volume, `sensor.vordr_<id>_folder_<folder>` "Folder …" per folder its `agent.yaml` names, and `binary_sensor.vordr_<id>_storage` "Storage", on when one of them is low or over its limit |
 
 Diagnostic and configuration entities have their own sections on the device page and stay out of automatically
 generated dashboards ([ADR-0202](../docs/adr/0202-entities-carry-a-category-by-their-role.md)). Diagnostic are a
-host's "Connected", "Last report", "Last backup", free space and folder sizes, and the hub's "Hub", "Connection" and
+host's "Connected", "Last report", "Hardware", "Last backup", free space and folder sizes, and the hub's "Hub", "Connection" and
 "Vulnerability data".
 Configuration are "Check now", the update "Agent" and "Pause Home Assistant updates". To see one of them on a
 dashboard, add it to a dashboard of your own.
@@ -113,11 +113,21 @@ was checked and has nothing to update, e.g. as a template condition
   as a repair hint that goes once there is space again. For a folder it says whether deleting the old files would be
   enough. There is no "Fix": Vördr deletes nothing. They are no update problem, so `vordr_problem` does not fire for
   them; an automation uses `binary_sensor.vordr_<id>_storage`, whose attribute `problems` names each volume and folder
-  ([ADR-0237](../docs/adr/0237-the-agent-reports-free-space-and-the-size-of-watched-folders.md)).- Vulnerable packages that a refresh of a location's dependencies can raise to a fixed version make their repair hint
+  ([ADR-0237](../docs/adr/0237-the-agent-reports-free-space-and-the-size-of-watched-folders.md)).
+- `sensor.vordr_<id>_software_not_running` counts the containers and named services of a host that should run and do not,
+  or whose health check fails, for a host whose `agent.yaml` has a `software` section
+  ([ADR-0288](../docs/adr/0288-hosts-report-which-containers-and-named-services-run.md)). Its attribute `software` lists
+  all of them, `not_running` names those that are down; both stay out of the history. It is unknown, not zero, when
+  something could not be read. A repair and `vordr_problem` come only with `software.problem: true` in `agent.yaml`.
+- Vulnerable packages that a refresh of a location's dependencies can raise to a fixed version make their repair hint
   fixable: "Fix" starts that refresh, as the service `vordr.refresh_dependencies` would, for the location the dialog
   names. Findings in another location bring the hint back for that location; findings that need another way stay in a
   hint that names them
   ([ADR-0211](../docs/adr/0211-the-repair-of-vulnerable-packages-refreshes-dependencies.md)).
+- An update of pip or npm packages that brings known vulnerabilities the host does not have yet, none worse than those it
+  has, shows up as a repair hint of its own: it compares both sides, and "Install anyway" installs exactly that. Only
+  for the locations `packages.weigh_findings` in `agent.yaml` names; everywhere else such an update stops
+  ([ADR-0292](../docs/adr/0292-an-updates-vulnerabilities-are-weighed-against-the-installed-ones.md)).
 - A host waiting for approval at the hub shows up as a repair hint (a warning) with the fingerprint the hub saw and the
   command for the hub, `vordr-hub approve <node> --fingerprint <fp>`. Compare the fingerprint with
   `vordr-agent identity` on the host first. The hint goes once the host is approved, rejected or forgotten

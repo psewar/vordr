@@ -30,7 +30,8 @@ func helloAtTheBounds() wire.Hello {
 	h := wire.Hello{T: wire.THello, Node: strings.Repeat("n", 63), PublicKey: pub, Signature: make([]byte, 64),
 		AgentVersion: "1." + strings.Repeat("0", 62),
 		Facts: facts.Host{Hostname: textOf(255), OS: textOf(255), OSID: textOf(255), OSVersion: textOf(255),
-			GOOS: textOf(255), Arch: textOf(255), Virtualization: textOf(255), Container: textOf(255)},
+			GOOS: textOf(255), Arch: textOf(255), Virtualization: textOf(255), Container: textOf(255),
+			Hardware: facts.Hardware{Vendor: textOf(255), Model: textOf(255), CPU: textOf(255), Memory: 1 << 50}},
 		Runs: &wire.Runs{},
 		Policy: wire.PolicySummary{DefaultScope: scopeOf(999), Auto: "a" + strings.Repeat("b", 31), AutoScope: "all",
 			RebootAllowed: true, AgentUpdate: true, Window: &wire.WindowInfo{Start: "22:00", End: "05:00"},
@@ -126,6 +127,19 @@ func TestTheHubBoundsEveryFieldOfAHello(t *testing.T) {
 		add("fact "+name+" with a NUL", "facts."+name, dropCharacters, func(h *wire.Hello) { *fact(h) = "x\x00" }, unknown)
 		add("fact "+name+" not UTF-8", "facts."+name, dropCharacters, func(h *wire.Hello) { *fact(h) = "x\xff" }, unknown)
 	}
+	for name, v := range map[string]func(*wire.Hello) *string{
+		"vendor": func(h *wire.Hello) *string { return &h.Facts.Hardware.Vendor },
+		"model":  func(h *wire.Hello) *string { return &h.Facts.Hardware.Model },
+		"cpu":    func(h *wire.Hello) *string { return &h.Facts.Hardware.CPU },
+	} {
+		none := func(h *wire.Hello) { *v(h) = "" }
+		add("hardware "+name+" too long", "facts.hardware."+name, dropTooLong, func(h *wire.Hello) { *v(h) += "x" }, none)
+		add("hardware "+name+" with a line break", "facts.hardware."+name, dropCharacters,
+			func(h *wire.Hello) { *v(h) = "Model\n7" }, none)
+	}
+	noMemory := func(h *wire.Hello) { h.Facts.Hardware.Memory = 0 }
+	add("negative memory", "facts.hardware.memory", dropValue, func(h *wire.Hello) { h.Facts.Hardware.Memory = -1 }, noMemory)
+	add("memory over 1 PiB", "facts.hardware.memory", dropValue, func(h *wire.Hello) { h.Facts.Hardware.Memory++ }, noMemory)
 	noVerbs := func(h *wire.Hello) { h.Verbs = nil }
 	add("seventeen verbs", "verbs", dropTooMany, func(h *wire.Hello) { h.Verbs = append(h.Verbs, "check") }, noVerbs)
 	add("a hundred thousand verbs", "verbs", dropTooMany,
@@ -381,6 +395,7 @@ func TestTheHubTakesWhatAgentsSend(t *testing.T) {
 		"no facts":           func(h *wire.Hello) { h.Facts = facts.Host{} },
 		"unknown facts":      func(h *wire.Hello) { h.Facts = facts.Host{OS: facts.Unknown, Arch: facts.Unknown} },
 		"a device's facts":   func(h *wire.Hello) { h.Facts = facts.Host{OS: "Appliance OS 2.7.2-RELEASE (amd64)", Arch: "Model 7"} },
+		"no hardware":        func(h *wire.Hello) { h.Facts.Hardware = facts.Hardware{} },
 		"Windows' facts":     func(h *wire.Hello) { h.Facts.OS, h.Facts.OSVersion = "Windows 11 Pro 24H2", "10.0.26100.1000" },
 		"the verbs of today": func(h *wire.Hello) { h.Verbs = []protocol.Verb{"check", "install", "reboot", "agent_update", "backup"} },
 		"no verbs":           func(h *wire.Hello) { h.Verbs = nil },

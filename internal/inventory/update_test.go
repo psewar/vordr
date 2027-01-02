@@ -434,6 +434,89 @@ func TestNpmUpdate(t *testing.T) {
 	}
 }
 
+// A plan with known vulnerabilities passes only where the policy lets the hub weigh them, and only on a verdict that
+// says so (ADR-0292); malware never does, whatever the verdict.
+func TestUpdateWeighed(t *testing.T) {
+	flagged := map[string][]string{"urllib3 2.5.0": {"GHSA-xxxx"}}
+	weighed := func(v protocol.Verdict) *protocol.Weighing {
+		return &protocol.Weighing{Verdict: v, New: []string{"urllib3 2.5.0 GHSA-xxxx"}}
+	}
+	for _, c := range []struct {
+		name      string
+		allowed   bool
+		flagged   map[string][]string
+		weighed   *protocol.Weighing
+		malicious bool
+		want      protocol.Code
+	}{
+		{"clean", true, nil, nil, false, protocol.CodeOK},
+		{"no worse", true, flagged, weighed(protocol.VerdictNoWorse), false, protocol.CodeOK},
+		{"accepted", true, flagged, weighed(protocol.VerdictAccepted), false, protocol.CodeOK},
+		{"a person decides", true, flagged, weighed(protocol.VerdictDecide), false, protocol.CodePrecheckDecisionNeeded},
+		{"worse", true, flagged, weighed(protocol.VerdictWorse), false, protocol.CodePrecheckVersionFlagged},
+		{"unknown verdict", true, flagged, weighed("fine"), false, protocol.CodePrecheckVersionFlagged},
+		{"not weighed", true, flagged, nil, false, protocol.CodePrecheckVersionFlagged},
+		{"malware", true, flagged, weighed(protocol.VerdictAccepted), true, protocol.CodePrecheckVersionFlagged},
+		{"not allowed here", false, flagged, weighed(protocol.VerdictNoWorse), false, protocol.CodePrecheckVersionFlagged},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			loc, site := venvLocation(t)
+			pm := &fakePM{t: t, site: site, plan: map[string]string{"requests": "2.32.3", "urllib3": "2.5.0"}, install: true}
+			answer := func(ctx context.Context, eco versions.Ecosystem, plan []protocol.VetPackage) (protocol.Vet, bool) {
+				v, ok := vetAll(c.flagged)(ctx, eco, plan)
+				for i := range v.Packages {
+					v.Packages[i].Malicious = c.malicious && len(v.Packages[i].Flagged) > 0
+				}
+				v.Weighed = c.weighed
+				return v, ok
+			}
+			u := newUpdater(t, pm, answer)
+			var left []protocol.VetPackage
+			if c.allowed {
+				u.Vet = nil // only the weigher is asked
+				u.Weigh = func(ctx context.Context, eco versions.Ecosystem, plan, gone []protocol.VetPackage) (protocol.Vet, bool) {
+					left = gone
+					return answer(ctx, eco, plan)
+				}
+			}
+			journal := 0
+			res := u.Update(context.Background(), loc, "", func() error { journal++; return nil })
+			if res.Code != c.want || (journal == 1) != (c.want == protocol.CodeOK) {
+				t.Fatalf("code %s (want %s), journal %d: %s", res.Code, c.want, journal, res.Detail)
+			}
+			if c.want != protocol.CodeOK && !strings.Contains(res.Detail, "GHSA-xxxx") {
+				t.Errorf("detail %q", res.Detail)
+			}
+			slices.SortFunc(left, func(a, b protocol.VetPackage) int { return strings.Compare(a.Name, b.Name) })
+			if c.allowed && (len(left) != 2 || left[0].Version != "2.31.0" || left[1].Version != "2.2.2") {
+				t.Errorf("gone %v", left)
+			}
+		})
+	}
+}
+
+// What a global npm update takes away: the old version of the package and what came with it alone; another global
+// package, which the plan does not resolve, stays.
+func TestNpmGone(t *testing.T) {
+	fakeNpm(t)
+	loc, nm := npmGlobal(t)
+	npmPkg(t, filepath.Join(nm, "@example", "nodes", "node_modules", "debug"), "debug", "4.3.0")
+	npmPkg(t, filepath.Join(nm, "@example", "nodes", "node_modules", "ms"), "ms", "2.1.3")
+	npmPkg(t, filepath.Join(nm, "chalk", "node_modules", "other"), "other", "1.0.0")
+	loc = read(loc.ID, loc.Kind, loc.Path)
+	pm := &fakePM{t: t, nm: nm, plan: map[string]string{"@example/nodes": "5.0.1", "ms": "2.1.3"}, install: true}
+	u := newUpdater(t, pm, nil)
+	var left []protocol.VetPackage
+	u.Weigh = func(ctx context.Context, eco versions.Ecosystem, plan, gone []protocol.VetPackage) (protocol.Vet, bool) {
+		left = gone
+		return vetAll(nil)(ctx, eco, plan)
+	}
+	u.Update(context.Background(), loc, "@example/nodes", func() error { return nil })
+	if len(left) != 2 || left[0].Name != "@example/nodes" || left[0].Version != "4.1.0" || left[1].Name != "debug" {
+		t.Errorf("gone %v", left)
+	}
+}
+
 // npm and a fix the hub named (ADR-0111): --before moves to the shorter age, so that chalk 5.6.2 (three days old) can
 // be resolved, and the resolved plan is checked: a dependency younger than the minimum age stops the run.
 func TestNpmSecurityFix(t *testing.T) {

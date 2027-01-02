@@ -122,7 +122,7 @@ JSON-Nachrichten über WebSocket, wie der Agenten-Tunnel; `protocol: 1` im Hello
 | Hub → Client | `control_result` | `request_id`, `code`, `detail`, sobald der Host fertig ist, nach höchstens 8 min; `ok`, ein Ergebniscode des Auftrags oder warum die Leitstelle keinen schickte, z. B. `role_forbids` unter der Rolle `operate` |
 | beide | `heartbeat` | alle 30 s; 90 s Stille = Verbindung tot |
 
-`HostView` ist die transportneutrale Fassung des früheren MQTT-Zustands: Gerät (Name, Modell, Agent-Version),
+`HostView` ist die transportneutrale Fassung des früheren MQTT-Zustands: Gerät (Name, Modell, Agent-Version, `hardware`),
 `online`, `problem` (Gründe, nächster Schritt), `pending`/`security`, `system` (installiert, neueste Version oder
 `null`), Neustartbedarf (`true`/`false`/`null` mit Grund, Paketen, beantworteten Signalen), `last_report`, `last_run`
 und `capabilities` (welche Knöpfe es geben darf: Verb angekündigt **und** von der Richtlinie erlaubt).
@@ -131,7 +131,10 @@ Abgleich des einen mit dem anderen: `list_at`, `inventory_at`, `counts` je Statu
 Behebung (ohne Belege) und ihren KEV- und EPSS-Markierungen, wo die Leitstelle `kev:` oder `epss:` hat, und die
 .NET-Runtimes mit ihrer Bewertung ([security-findings.de.md](security-findings.de.md) 6).
 `readings` fehlt, bis der Host welche geschickt hat, und ist seine letzte Messung: `checked_at`, `volumes` und `folders`,
-je mit ID, Code und Zahlen in Bytes (architecture.de.md 7.7). Ein Client übergeht Felder, die er nicht kennt. Hier darf
+je mit ID, Code und Zahlen in Bytes (architecture.de.md 7.7).
+`software` fehlt bei einem Host, dessen `agent.yaml` nichts davon verlangt, und sagt, welche Container und genannten
+Dienste laufen: `read_at`, `kinds`, `unread`, `entries`, `cut`, `running_only` und `problem` (architecture.de.md 7.8).
+Ein Client übergeht Felder, die er nicht kennt. Hier darf
 `null` stehen – es ist unser Protokoll, die Integration macht daraus `None`.
 
 Eine Sicht kann gekürzt ankommen ([ADR-0278](../docs/adr/0278-one-hosts-reports-cost-no-other-host-its-view.md),
@@ -308,8 +311,11 @@ Aus, solange `hub.yaml` nicht `ha_approves_hosts: true` setzt; `check-config` ne
 | `update.vordr_<id>_system` | `UpdateEntity` | `latest_version = None` → **unbekannt**; `INSTALL` nur mit Fähigkeit; `in_progress`, Fortschritt |
 | `sensor.vordr_<id>_pending_updates`, `_security_updates` | `SensorEntity` | – |
 | `sensor.vordr_<id>_last_report` | `SensorEntity` (timestamp) | – |
+| `sensor.vordr_<id>_hardware` | `SensorEntity` | neu, nicht aus MQTT: die Maschine, auf der der Host läuft, aus `device.hardware` ([ADR-0291](../docs/adr/0291-the-hardware-of-a-host-is-one-sensor-in-home-assistant.md)) |
 | `sensor.vordr_<id>_last_run` | `SensorEntity` (enum) | – |
-| `binary_sensor.vordr_<id>_online`, `_problem`, `_reboot_required` | `BinarySensorEntity` | `None` → unbekannt ohne Template-Umweg. Ein PC, der angekündigt hat, dass er schläft (`power` in der Host-Sicht, Leitstelle ab 0.15.0), ist nicht online und trotzdem kein Problem; `power` zeigt die Integration noch nicht als eigenen Zustand || `sensor.vordr_<id>_free_<volume>`, `_folder_<ordner>`, `binary_sensor.vordr_<id>_storage` | `SensorEntity` (data_size), `BinarySensorEntity` | neu, nicht aus MQTT: freier Platz und beobachtete Ordner ([ADR-0237](../docs/adr/0237-the-agent-reports-free-space-and-the-size-of-watched-folders.md)); je Eintrag der Messwerte des Hosts eine, mit ihm wieder weg |
+| `binary_sensor.vordr_<id>_online`, `_problem`, `_reboot_required` | `BinarySensorEntity` | `None` → unbekannt ohne Template-Umweg. Ein PC, der angekündigt hat, dass er schläft (`power` in der Host-Sicht, Leitstelle ab 0.15.0), ist nicht online und trotzdem kein Problem; `power` zeigt die Integration noch nicht als eigenen Zustand |
+| `sensor.vordr_<id>_software_not_running` | `SensorEntity` | neu, nicht aus MQTT: wie viele Container und genannte Dienste ausgefallen sind, mit der ganzen Liste als Attribut ([ADR-0288](../docs/adr/0288-hosts-report-which-containers-and-named-services-run.md)); keine Entität je Container, weil diese kommen und gehen. Ein Reparaturhinweis und `vordr_problem` nur, wo die `agent.yaml` des Hosts es ein Problem nennt (`software_not_running`); der Text nennt die ersten fünf |
+| `sensor.vordr_<id>_free_<volume>`, `_folder_<ordner>`, `binary_sensor.vordr_<id>_storage` | `SensorEntity` (data_size), `BinarySensorEntity` | neu, nicht aus MQTT: freier Platz und beobachtete Ordner ([ADR-0237](../docs/adr/0237-the-agent-reports-free-space-and-the-size-of-watched-folders.md)); je Eintrag der Messwerte des Hosts eine, mit ihm wieder weg |
 | `button.vordr_<id>_check`, `_install_security`, `_reboot` | `ButtonEntity` | Befehl authentifiziert über die eigene Verbindung |
 | `sensor.vordr_hub_*`, `binary_sensor.vordr_hub_online` | Hub-Gerät | – |
 
@@ -438,6 +444,15 @@ Aus, solange `hub.yaml` nicht `ha_approves_hosts: true` setzt; `check-config` ne
   - `next_step` des Problemsensors und `vordr_problem` behalten den Text von `vulnerable_package`; ohne `reach` (eine
     ältere Leitstelle), ohne die Fähigkeit oder mit einem weiteren Grund neben `vulnerable_package` behält der Hinweis
     seinen Text ohne Beheben.
+- **Über ein Update mit neuen Schwachstellen entscheiden:** `decide_<node>:<id>`, Text `accept_findings`, einer je
+  Eintrag von `packages.decisions` in der Sicht des Hosts
+  ([ADR-0292](../docs/adr/0292-an-updates-vulnerabilities-are-weighed-against-the-installed-ones.md)):
+  - sein Dialog nennt das Update, die jetzt installierten Schwachstellen und die schlimmste davon, wie viele das Update
+    schliesst, und die neuen mit Einstufung und EPSS-Wert, höchstens fünf, mit ihrer Zahl;
+  - „Trotzdem installieren“ schickt `accept_findings:<id>`, ohne Grund; beim Bestätigen erneut geprüft (Verbindung,
+    Host, derselbe Entscheid), und die Absagen der Leitstelle haben die Texte des Hinweises für zu lange liegende
+    Updates;
+  - er steht neben dem Hinweis zum Problem des Hosts und geht, sobald die Leitstelle den Entscheid nicht mehr nennt.
 - **Ein Problemhinweis entsteht neu, wenn ein Lauf endet:** Home Assistant entfernt einen Reparaturhinweis, sobald
   sein Dialog zum Beheben bestätigt ist. Erreicht der Lauf eines Hosts einen Endzustand, entsteht `problem_<node>` neu
   aus dem Zustand des Hosts; ein Problem, das der Lauf nicht beendet hat, hat damit seinen Hinweis wieder, mit Beheben,
@@ -710,7 +725,8 @@ Antwort) und `Explainer`, der fragt; der Koordinator gibt ihm jeden beendeten La
   Aktion von AI Task fehlt). Die Entität leeren entfernt die Optionen des Punkts; die der anderen Punkte bleiben.
 - **Welche Läufe:** die Ergebniscodes in `EXPLAINED`, Fehlschläge, deren Log die Ursache trägt. Nie `ok`, eine
   Ablehnung (`rejected_*`), eine Entscheidung der Regeln von Vördr (`precheck_version_flagged`,
-  `precheck_version_too_new`, `precheck_vetting_unavailable`, `precheck_not_from_registry`) oder ein
+  `precheck_version_too_new`, `precheck_decision_needed`, `precheck_vetting_unavailable`,
+  `precheck_not_from_registry`) oder ein
   Sicherheitssignal (`precheck_hash_mismatch`, `precheck_writable_by_others`, `failed_target_tls`,
   `failed_target_hostkey`). Ein Test hält jeden Code in einer der beiden Mengen.
 - **Schritte:**

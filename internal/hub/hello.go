@@ -51,6 +51,9 @@ const (
 	maxIntervalH = 168
 )
 
+// maxMemory: the most memory a host may report, in bytes (1 PiB, ADR-0289).
+const maxMemory = 1 << 50
+
 var (
 	// codePattern: a verb or install.auto. The hub acts only on the ones it knows; a newer agent's well-formed verb is
 	// kept and offers nothing.
@@ -162,6 +165,16 @@ func boundHello(h *wire.Hello) map[string]string {
 		// As from an agent that could not find the fact out: "unknown" never means no, while an empty container would
 		// count as one (facts.Host.InContainer).
 		check(fact.field, textBound(*fact.v, maxFactLen), func() { *fact.v = facts.Unknown })
+	}
+	hw := &f.Hardware // an empty field is one the agent did not find out (ADR-0289)
+	for _, fact := range []struct {
+		field string
+		v     *string
+	}{{"facts.hardware.vendor", &hw.Vendor}, {"facts.hardware.model", &hw.Model}, {"facts.hardware.cpu", &hw.CPU}} {
+		check(fact.field, textBound(*fact.v, maxFactLen), func() { *fact.v = "" })
+	}
+	if hw.Memory < 0 || hw.Memory > maxMemory {
+		check("facts.hardware.memory", dropValue, func() { hw.Memory = 0 })
 	}
 	check("verbs", listBound(h.Verbs, maxVerbs, func(v protocol.Verb) string { return codeBound(string(v)) }),
 		func() { h.Verbs = nil })

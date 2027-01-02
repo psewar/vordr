@@ -112,6 +112,14 @@ func TestPackageRunGates(t *testing.T) {
 	}
 	c.Cfg.Install.Window = nil
 	c.setFeatures([]string{wire.FeatureInventory, wire.FeatureVet})
+	c.Packages.Cfg.WeighFindings = []string{"npm-global"}
+	if c.weigher("j1", "npm-global") != nil {
+		t.Error("asks an older hub to weigh") // it would take the answer for one about an unweighed plan
+	}
+	c.setFeatures([]string{wire.FeatureInventory, wire.FeatureVet, wire.FeatureWeigh})
+	if c.weigher("j1", "npm-global") == nil || c.weigher("j1", "npm-other") != nil {
+		t.Error("weighs exactly the locations of weigh_findings")
+	}
 	other := protocol.Scope{Kind: protocol.ScopePkg, Location: "npm-other"}
 	if code, _, _, _ := c.packageRun(job, other); code != protocol.CodeRejectedScopeNotAllowed {
 		t.Errorf("unknown location: %s", code)
@@ -221,7 +229,27 @@ func TestPackageUpdateThroughTheHub(t *testing.T) {
 		st.Summary.Packages[0] != "@example/nodes 1.4.0 -> 2.0.1" {
 		t.Fatalf("clean plan: %s %+v", code, st)
 	}
-	// Both plans reached the hub within its bounds (ADR-0196).
+	// Weighing (ADR-0292) is the host's choice: not named in weigh_findings, the agent does not ask for it. Named, it
+	// asks, and malware stops the update all the same.
+	npm.mu.Lock()
+	npm.plan = map[string]string{"@example/nodes": "2.0.1", "debug": "4.4.2"}
+	npm.mu.Unlock()
+	writeFile(t, filepath.Join(nm, "@example", "nodes", "package.json"), `{"name":"@example/nodes","version":"1.4.0"}`)
+	if err := os.RemoveAll(filepath.Join(nm, "debug")); err != nil {
+		t.Fatal(err)
+	}
+	if c.weigher("j", "npm-global") != nil {
+		t.Error("weighs without packages.weigh_findings")
+	}
+	c.Packages.Cfg.WeighFindings = []string{"npm-*"}
+	st, code = h.srv.SendJob(jctx, "echo", verb, scope)
+	if code != hub.AdminOK || st.Code != protocol.CodePrecheckVersionFlagged || !strings.Contains(st.Detail, "MAL-2025-46974") {
+		t.Fatalf("malware, weighed: %s %+v", code, st)
+	}
+	if ev := vetEvents(t, h, "vet"); !strings.Contains(strings.Join(ev, "\n"), `"verdict":"worse"`) {
+		t.Errorf("the hub did not weigh: %v", ev)
+	}
+	// All plans reached the hub within its bounds (ADR-0196).
 	if refused := vetEvents(t, h, "vet_refused"); len(refused) != 0 {
 		t.Fatalf("the agent's npm plan refused: %v", refused)
 	}

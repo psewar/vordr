@@ -130,7 +130,7 @@ vordr-hub events <node> --since 24h             # events of a host in the last 2
 | `internal/runner` | start external commands; exit codes as data |
 | `internal/identity` | the host's key: hybrid, Ed25519 and ML-DSA-65 (Windows: DPAPI) |
 | `internal/hybrid` | hybrid signatures of Ed25519 and ML-DSA-65 for every key (ADR-0223) |
-| `internal/facts` | OS, architecture, virtualisation |
+| `internal/facts` | OS, architecture, virtualisation, hardware |
 | `custom_components/vordr` | Home Assistant integration, at the root where HACS looks for it ([ha/README.md](ha/README.md)) |
 | `ha/` | the integration's tests and their pinned requirements |
 | `deploy/` | install scripts, systemd units, the forced command for pfSense ([deploy/README.md](deploy/README.md)) |

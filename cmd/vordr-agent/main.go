@@ -60,6 +60,8 @@ func usage() {
                         of each finding for this host and what fixes it. Only reads, asks no hub. --root adds a
                         folder with applications, --all-drives searches every local fixed disk with the user
                         profiles, which can take minutes. Exit 0 printed, 2 refused (agent.yaml, list, not Windows)
+  software              print as JSON which containers and named services run (software:, ADR-0288), as the agent
+                        reports them
   live                  print as JSON what the host shows while someone watches it (live:, ADR-0256): load, disks and
                         the services, application pools and websites agent.yaml names; changes nothing
   storage               print as JSON the free space of the volumes and the size of the folders agent.yaml names
@@ -198,6 +200,8 @@ func main() {
 		os.Exit(packages(cfgPath, plan, planDeps))
 	case "inventory":
 		os.Exit(inventory(cfgPath, findings, roots, allDrives))
+	case "software":
+		os.Exit(showSoftware(cfgPath, os.Stdout))
 	case "live":
 		os.Exit(showLive(cfgPath, os.Stdout))
 	case "storage":
@@ -303,6 +307,20 @@ func checkConfig(path string) int {
 	if st := cfg.Storage; len(st.Volumes) > 0 || len(st.Folders) > 0 {
 		fmt.Printf("       storage: %d volume(s) and %d folder(s) from agent.yaml; vordr-agent storage shows what is measured\n",
 			len(st.Volumes), len(st.Folders))
+	}
+	if sw := cfg.Software; sw.On() {
+		what := []string{}
+		if sw.Containers {
+			what = append(what, "containers")
+		}
+		if n := len(sw.Services); n > 0 {
+			what = append(what, fmt.Sprintf("%d service pattern(s)", n))
+		}
+		problem := "shown only"
+		if sw.Problem {
+			problem = "what is down is a problem of the host"
+		}
+		fmt.Printf("       software: %s, %s; vordr-agent software shows them\n", strings.Join(what, " and "), problem)
 	}
 	if l := cfg.Live; l.Enabled {
 		what := "shown only"
@@ -655,6 +673,7 @@ func onItsDevice(client *agent.Client, cfg policy.Config, path string, logger *l
 	if cfg.Packages.Containers {
 		client.Inventory = agent.Inventory(cfg, cfg.StateDir, version, logger, time.Now)
 	}
+	client.Software = agent.NewSoftware(cfg, logger.Printf) // the device's containers, through the proxy as well (ADR-0288)
 	updater, why := agent.NewSelfUpdate(cfg, path)
 	client.Updater = updater
 	if updater == nil && cfg.AgentUpdate.Enabled {
@@ -719,6 +738,8 @@ func runAgentCtx(ctx context.Context, path string, toFile bool, onClient func(*a
 		if cfg.Target.FromFiles() {
 			where = "its files below " + cfg.Target.Root
 			onItsDevice(client, cfg, path, logger)
+		} else {
+			client.Software = agent.NewSoftware(cfg, logger.Printf) // the services an appliance lists itself (ADR-0290)
 		}
 		logger.Printf("vordr-agent %s, node %s for %s at %s, fingerprint %s, hub %s, verbs %v", version, cfg.Node,
 			cfg.Target.Driver, where, id.Fingerprint(), cfg.Hub.URL, client.Verbs())
@@ -767,7 +788,8 @@ func runAgentCtx(ctx context.Context, path string, toFile bool, onClient func(*a
 		func(ctx context.Context) agent.EventSource {
 			return winevents.Start(ctx, detection.Catalog, cfg.Detection.MaxEventsPerMinute, time.Now)
 		})
-	client.Live = agent.NewLive(cfg, live.NewHost()) // only with live.enabled (ADR-0256)
+	client.Live = agent.NewLive(cfg, live.NewHost())        // only with live.enabled (ADR-0256)
+	client.Software = agent.NewSoftware(cfg, logger.Printf) // only with software (ADR-0288)
 	updater, why := agent.NewSelfUpdate(cfg, path)
 	client.Updater = updater
 	if updater == nil && cfg.AgentUpdate.Enabled {

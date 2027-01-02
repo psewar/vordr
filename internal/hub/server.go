@@ -63,6 +63,9 @@ type Server struct {
 	// Readings: what the hosts measure besides their updates (ADR-0237); nil: the hub does not announce
 	// FeatureReadings, and agents send none.
 	Readings *HostReadings
+	// Software: which containers and named services of the hosts run (ADR-0288); nil: the hub does not announce
+	// FeatureSoftware, and agents send none.
+	Software *HostSoftware
 	// Detection: the Sigma rules the hub evaluates on the hosts' Windows events (ADR-0251); nil: the hub does not
 	// announce FeatureDetection, and agents send no events.
 	Detection *Detection
@@ -75,6 +78,7 @@ type Server struct {
 
 	mu         sync.Mutex
 	sessions   map[string]*session
+	accepted   map[string]acceptance // per host, the decision a person took for a job (ADR-0292)
 	haSessions map[string]*haSession
 	lastSeen   map[string]time.Time // when a host was last connected (in memory)
 	// successors: jobs whose agent announced its own restart, waiting for the agent that starts next to report. By host
@@ -223,7 +227,7 @@ func (s *Server) login(conn *wire.Conn, ci connInfo) (*session, bool) {
 	// The hello comes before the status: what it may carry beyond the base protocol is announced here (ADR-0114,
 	// ADR-0187).
 	ch := wire.Challenge{T: wire.TChallenge, Nonce: nonce, Features: []string{wire.FeatureAck, wire.FeatureRebootWindow,
-		wire.FeatureInstallBurst, wire.FeatureLive}}
+		wire.FeatureInstallBurst, wire.FeatureLive, wire.FeatureHardware}}
 	if s.Investigations != nil {
 		ch.Features = append(ch.Features, wire.FeatureInvestigate)
 	}
@@ -309,6 +313,9 @@ func (s *Server) features() []string {
 	if s.Readings != nil {
 		f = append(f, wire.FeatureReadings)
 	}
+	if s.Software != nil {
+		f = append(f, wire.FeatureSoftware)
+	}
 	if s.Detection != nil {
 		f = append(f, wire.FeatureDetection, wire.FeatureScriptText, wire.FeatureLongFields, wire.FeaturePowerShell7)
 	}
@@ -317,7 +324,7 @@ func (s *Server) features() []string {
 	}
 	f = append(f, wire.FeatureInventory, wire.FeatureContainers)
 	if s.Packages.OSVOn() {
-		f = append(f, wire.FeatureVet)
+		f = append(f, wire.FeatureVet, wire.FeatureWeigh)
 	}
 	if s.Packages.ImageContentsOn() {
 		f = append(f, wire.FeatureImageContents) // a distribution's dump in osv.ecosystems (ADR-0120)
@@ -352,6 +359,11 @@ func (s *Server) vet(node string, req wire.Vet, sign func([]byte) []byte) wire.V
 	case !approved || !ok || run.Verb != protocol.VerbInstall || run.Code != "" ||
 		!strings.HasPrefix(run.Scope, "pkg:") && !strings.HasPrefix(run.Scope, "deps:"):
 		v.Unavailable = "no_running_update"
+	case req.Weigh && strings.HasPrefix(run.Scope, "pkg:"):
+		// Against what is installed (ADR-0292); a refresh of dependencies leaves a flagged one out instead.
+		v.Packages, v.Weighed, v.Unavailable = s.Packages.VetWeighed(node, run.Scope, versions.Ecosystem(req.Ecosystem),
+			req.Packages, req.Gone, s.acceptedFor(node, req.JobID))
+		s.changed(node)
 	default:
 		v.Packages, v.Unavailable = s.Packages.Vet(versions.Ecosystem(req.Ecosystem), req.Packages)
 	}
@@ -362,8 +374,12 @@ func (s *Server) vet(node string, req wire.Vet, sign func([]byte) []byte) wire.V
 		}
 	}
 	if approved {
-		s.Events.Log(node, "vet", map[string]any{"job_id": req.JobID, "ecosystem": req.Ecosystem,
-			"packages": len(req.Packages), "flagged": flagged, "unavailable": v.Unavailable})
+		fields := map[string]any{"job_id": req.JobID, "ecosystem": req.Ecosystem,
+			"packages": len(req.Packages), "flagged": flagged, "unavailable": v.Unavailable}
+		if v.Weighed != nil {
+			fields["verdict"], fields["new"] = v.Weighed.Verdict, v.Weighed.New
+		}
+		s.Events.Log(node, "vet", fields)
 	}
 	sv, err := protocol.SignVet(v, sign)
 	if err != nil {
@@ -595,6 +611,36 @@ func (s *Server) loop(sess *session) {
 				s.Log.Printf("readings: %v", err)
 			}
 			s.Events.Log(sess.node, "readings", readingsFields(msg.Readings))
+			s.changed(sess.node)
+		case wire.TSoftware:
+			if s.Software == nil {
+				s.Events.Log(sess.node, "protocol_violation", map[string]any{"type": t})
+				return // the hub never announced the feature
+			}
+			e, ok := s.Reg.Get(sess.node)
+			if !ok || e.State != wire.StateApproved {
+				continue
+			}
+			// As for readings: refused whole when it is too large or a field is out of its bound.
+			var msg wire.Software
+			bounds := newOutOfBounds()
+			switch {
+			case len(raw) > wire.MaxSoftware:
+				bounds.refuse("software", dropTooLong)
+			case json.Unmarshal(raw, &msg) != nil:
+				s.Events.Log(sess.node, "protocol_violation", map[string]any{"type": t})
+				return
+			default:
+				bounds = boundSoftware(&msg.Report)
+			}
+			s.logBounds(sess.node, e.Fingerprint, "software", bounds)
+			if !bounds.taken() {
+				continue
+			}
+			if err := s.Software.Set(sess.node, msg.Report); err != nil {
+				s.Log.Printf("software: %v", err)
+			}
+			s.Events.Log(sess.node, "software", softwareFields(msg.Report))
 			s.changed(sess.node)
 		case wire.TEvents:
 			if s.Detection == nil {

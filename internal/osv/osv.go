@@ -50,8 +50,9 @@ type Affected struct {
 	Urgency string
 	// All: every version is affected (a range introduced at "0" and never fixed) - most malware entries; then Ranges
 	// and Versions are not needed.
-	All      bool
-	Ranges   [][]Event
+	All    bool
+	Ranges [][]Event
+	// Versions: the listed versions no range covers (uncovered).
 	Versions []string
 }
 
@@ -182,6 +183,7 @@ func (db *DB) add(rec record) {
 		if everyVersion(af.Ranges) {
 			af.All, af.Ranges, af.Versions = true, nil, nil
 		}
+		af.Versions = uncovered(db.Ecosystem, af.Ranges, af.Versions)
 		if !af.All && len(af.Ranges) == 0 && len(af.Versions) == 0 {
 			continue // nothing that names a version (only GIT ranges)
 		}
@@ -222,6 +224,22 @@ func everyVersion(ranges [][]Event) bool {
 		}
 	}
 	return false
+}
+
+// uncovered: the listed versions that no range covers. A source may list every affected version beside the range that
+// says the same (Debian: millions of them per release), and a match needs only one of the two. Alpine keeps its lists:
+// its order leaves some valid versions uncompared, so a version equal to a listed one could miss the range.
+func uncovered(eco versions.Ecosystem, ranges [][]Event, listed []string) []string {
+	if versions.Base(eco) == versions.Alpine {
+		return listed
+	}
+	var out []string
+	for _, v := range listed {
+		if !slices.ContainsFunc(ranges, func(evs []Event) bool { in, _ := inRange(eco, v, evs); return in }) {
+			out = append(out, v)
+		}
+	}
+	return out
 }
 
 func severity(raw json.RawMessage) string {

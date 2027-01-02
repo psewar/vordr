@@ -414,6 +414,19 @@ func boundVet(req *wire.Vet) *outOfBounds {
 			return o
 		}
 	}
+	// What the update takes away (ADR-0292) has the bounds of the plan.
+	if o.refuse("gone", entriesBound(len(req.Gone), wire.MaxVetPackages)) {
+		return o
+	}
+	for _, p := range req.Gone {
+		switch {
+		case o.refuse("gone[].name", textBound(p.Name, protocol.MaxVetEntryLen)),
+			o.refuse("gone[].version", textBound(p.Version, protocol.MaxVetEntryLen)),
+			o.refuse("gone[].flagged", setByTheHub(len(p.Flagged) > 0)),
+			o.refuse("gone[].malicious", setByTheHub(p.Malicious)):
+			return o
+		}
+	}
 	return o
 }
 

@@ -135,7 +135,7 @@ vordr-hub events <node> --since 24h             # Ereignisse eines Hosts der let
 | `internal/runner` | externe Befehle starten; Exit-Code als Daten |
 | `internal/identity` | der Schlüssel des Hosts: hybrid, Ed25519 und ML-DSA-65 (Windows: DPAPI) |
 | `internal/hybrid` | hybride Signaturen aus Ed25519 und ML-DSA-65 für jeden Schlüssel (ADR-0223) |
-| `internal/facts` | OS, Architektur, Virtualisierung |
+| `internal/facts` | OS, Architektur, Virtualisierung, Hardware |
 | `custom_components/vordr` | Home-Assistant-Integration, an der Wurzel, wo HACS sie sucht ([ha/README.de.md](ha/README.de.md)) |
 | `ha/` | Tests der Integration und ihre festen Abhängigkeiten |
 | `deploy/` | Installationsskripte, systemd-Units, fester Befehl für pfSense ([deploy/README.de.md](deploy/README.de.md)) |

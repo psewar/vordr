@@ -92,6 +92,9 @@ func TestTheRealAgentsHelloFitsTheHubsBounds(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	host := facts.Collect(ctx, runner.Exec{})
+	if host.Hardware == (facts.Hardware{}) { // the tests run in a container: it reports none (ADR-0289)
+		host.Hardware = facts.Hardware{Vendor: "Example Corp", Model: "Server 100", CPU: "Example CPU 6100", Memory: 64 << 30}
+	}
 	for _, c := range []struct {
 		node, yaml, version string
 	}{

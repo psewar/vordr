@@ -1,4 +1,4 @@
-// Package facts collects what the agent reports about its host: OS, architecture, virtualization.
+// Package facts collects what the agent reports about its host: OS, architecture, virtualization, hardware.
 package facts
 
 import (
@@ -24,6 +24,9 @@ type Host struct {
 	Arch           string `json:"arch"`
 	Virtualization string `json:"virtualization"` // systemd-detect-virt: none, kvm, lxc, wsl, ...
 	Container      string `json:"container"`      // systemd-detect-virt -c: none, lxc, docker, wsl, ...
+	// Hardware goes only to a hub that announced wire.FeatureHardware; empty in a container, which would show its
+	// host's (ADR-0289).
+	Hardware Hardware `json:"hardware,omitzero"`
 }
 
 // InContainer: the host shares its kernel with another system. Unknown counts as no.
@@ -50,9 +53,15 @@ func Collect(ctx context.Context, r runner.Runner) Host {
 	if name, version, ok := windowsRelease(); ok {
 		h.OS, h.OSVersion = name, version
 	}
+	if runtime.GOOS == "windows" {
+		h.Hardware = windowsHardware()
+	}
 	if runtime.GOOS == "linux" {
 		h.Virtualization = detectVirt(ctx, r)
 		h.Container = detectVirt(ctx, r, "-c")
+		if !h.InContainer() {
+			h.Hardware = linuxHardware(readFile)
+		}
 	}
 	return h
 }

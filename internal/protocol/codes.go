@@ -91,8 +91,11 @@ const (
 	// pip/npm updates (design 11.4): a version of the plan is flagged by OSV; one is younger than min_age_days; the
 	// hub could not vouch for the plan (no or stale OSV data, no answer); an npm plan has an entry from somewhere other
 	// than the registry - another host, git, a file (ADR-0128).
-	CodePrecheckVersionFlagged     Code = "precheck_version_flagged"
-	CodePrecheckVersionTooNew      Code = "precheck_version_too_new"
+	CodePrecheckVersionFlagged Code = "precheck_version_flagged"
+	CodePrecheckVersionTooNew  Code = "precheck_version_too_new"
+	// CodePrecheckDecisionNeeded: the plan brings known vulnerabilities the location does not have, none worse than
+	// those it has (ADR-0292). Nothing was installed; a person decides.
+	CodePrecheckDecisionNeeded     Code = "precheck_decision_needed"
 	CodePrecheckVettingUnavailable Code = "precheck_vetting_unavailable"
 	CodePrecheckNotFromRegistry    Code = "precheck_not_from_registry"
 	// CodePrecheckWritableByOthers: an account other than the one the pip/npm update runs as can change the location,
@@ -162,6 +165,8 @@ var codes = []struct {
 	// An update that would bring malware or a known hole: someone has to look. A release too new waits by design.
 	{CodePrecheckVersionFlagged, true},
 	{CodePrecheckVersionTooNew, false},
+	// An update that closes some holes and brings others: someone has to decide.
+	{CodePrecheckDecisionNeeded, true},
 	{CodePrecheckVettingUnavailable, true},
 	// Code from outside the registry: someone has to look at where the dependency points.
 	{CodePrecheckNotFromRegistry, true},

@@ -215,6 +215,9 @@ func (s *Server) Admin(req AdminRequest) AdminResponse {
 			if s.Readings != nil {
 				s.Readings.Forget(req.Node)
 			}
+			if s.Software != nil {
+				s.Software.Forget(req.Node)
+			}
 			if s.Detection != nil {
 				s.Detection.Forget(req.Node)
 			}

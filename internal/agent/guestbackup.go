@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -25,6 +26,9 @@ type GuestBackups struct {
 	Timeout time.Duration
 	// Exists reports whether this host has the guest (kind vm or ct, Proxmox id).
 	Exists func(kind, id string) bool
+	// Status asks Proxmox for the state of a guest of this host ("running", "stopped"); why says what kept it from an
+	// answer. A guest that installs is up, so one that does not run here is a copy left behind (ADR-0293).
+	Status func(ctx context.Context, kind, id string) (status, why string)
 	// Vzdump runs vzdump with these arguments.
 	Vzdump func(ctx context.Context, args ...string) runner.Result
 
@@ -36,7 +40,10 @@ const (
 	// guestBackupMinGap: a hub that asks again and again cannot keep a guest frozen or the backup server busy. The hub
 	// itself uses a backup younger than its own reuse window (longer than this) instead of asking for a new one.
 	guestBackupMinGap = 10 * time.Minute
-	pveDir            = "/etc/pve"
+	// guestStatusTimeout bounds the question for a guest's state; Proxmox answers within a second or two.
+	guestStatusTimeout = 30 * time.Second
+	guestRunning       = "running"
+	pveDir             = "/etc/pve"
 )
 
 // NewGuestBackups returns the backups this agent may make, or nil and why not. No guest_backup in agent.yaml: nil and
@@ -57,6 +64,10 @@ func NewGuestBackups(cfg policy.Config) (*GuestBackups, string) {
 	if err != nil {
 		return nil, "no vzdump: not a Proxmox VE host"
 	}
+	pvesh, err := exec.LookPath("pvesh")
+	if err != nil {
+		return nil, "no pvesh: not a Proxmox VE host"
+	}
 	return &GuestBackups{Storage: b.Storage, Timeout: time.Duration(b.TimeoutMin) * time.Minute,
 		Exists: func(kind, id string) bool {
 			dir := "lxc"
@@ -67,7 +78,40 @@ func NewGuestBackups(cfg policy.Config) (*GuestBackups, string) {
 			_, err := os.Stat(filepath.Join(pveDir, dir, id+".conf"))
 			return err == nil
 		},
+		Status: guestStatus(func(ctx context.Context, args ...string) runner.Result {
+			return runner.Exec{}.Run(ctx, nil, pvesh, args...)
+		}),
 		Vzdump: vzdumpRunner(vzdump)}, ""
+}
+
+// guestStatus reads a guest's state from Proxmox's API through pvesh, as JSON.
+func guestStatus(pvesh func(ctx context.Context, args ...string) runner.Result) func(ctx context.Context, kind,
+	id string) (string, string) {
+	return func(ctx context.Context, kind, id string) (string, string) {
+		api := "lxc"
+		if kind == "vm" {
+			api = "qemu"
+		}
+		ctx, cancel := context.WithTimeout(ctx, guestStatusTimeout)
+		defer cancel()
+		res := pvesh(ctx, "get", "/nodes/localhost/"+api+"/"+id+"/status/current", "--output-format", "json")
+		switch {
+		case !res.Ran():
+			return "", "pvesh: " + res.Err.Error()
+		case res.ExitCode != 0:
+			return "", "pvesh exit " + strconv.Itoa(res.ExitCode) + ": " + lastLine(res.Stderr)
+		}
+		var g struct {
+			Status string `json:"status"`
+		}
+		if err := json.Unmarshal(res.Stdout, &g); err != nil {
+			return "", "pvesh answer: " + err.Error()
+		}
+		if g.Status == "" {
+			return "", "pvesh answer names no status"
+		}
+		return g.Status, ""
+	}
 }
 
 // umaskScript runs vzdump with umask 022, as Proxmox's own scheduler does. vzdump creates its temporary directory
@@ -126,6 +170,16 @@ func (c *Client) backupGuest(j protocol.Job, send func(any) error) {
 	defer c.checkMu.Unlock()
 	c.runs.Add(1)
 	defer c.runs.Done()
+	// Before the backup counts for the minimum gap: a refused one made nothing.
+	switch status, why := g.Status(c.root(), kind, id); {
+	case why != "":
+		answer(wire.JobStatus{Code: protocol.CodeFailedBackup, Detail: "the state of " + j.Guest + " is unknown: " + why})
+		return
+	case status != guestRunning:
+		answer(wire.JobStatus{Code: protocol.CodeFailedBackup, Detail: j.Guest + " is " + status + " on this host: the " +
+			"guest that installs runs elsewhere, a backup of this copy would be no way back; name its hypervisor in hub.yaml"})
+		return
+	}
 	start := c.Now()
 	g.mu.Lock()
 	if g.last == nil {

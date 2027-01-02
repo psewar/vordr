@@ -11,6 +11,7 @@ from homeassistant.const import EntityCategory, UnitOfInformation
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.util import dt as dt_util
 
+from . import software as sw
 from .ai_explain import ATTRIBUTES as AI_ATTRIBUTES
 from .client import Connection
 from .const import CODES, IMAGE_UPDATE_KEYS, PHASES
@@ -19,6 +20,7 @@ from .entity import HA_UPDATES_UID, HostEntities, VordrHostEntity, VordrHubEntit
 from .ha_updates import CODES as HA_UPDATE_CODES, PHASES as HA_UPDATE_PHASES, READY, RESULTS, Planned
 from .ha_updates_installer import HaUpdatesInstaller
 from .ha_updates_tracker import HaUpdatesTracker
+from .hardware import hardware, machine
 from .readings import (
     GIB,
     MIB,
@@ -65,6 +67,8 @@ async def async_setup_entry(
             "last_report": lambda: HostLastReport(coordinator, node),
             "last_run": lambda: HostLastRun(coordinator, node),
         }
+        if hardware(host):  # what the machine is (ADR-0291); a container reports none
+            factories["hardware"] = lambda: HostHardware(coordinator, node)
         backup = host.get("backup")
         if isinstance(backup, dict) and backup.get("state") != "exempt":
             factories["last_backup"] = lambda: HostLastBackup(coordinator, node)
@@ -78,6 +82,9 @@ async def async_setup_entry(
         # container images (ADR-0113), for hosts that report them, like the update entity "Container images"
         if isinstance(host.get("containers"), dict):
             factories["outdated_images"] = lambda: HostOutdatedImages(coordinator, node)
+        # containers and named services (ADR-0288), for hosts whose agent.yaml asks for them
+        if sw.software(host) is not None:
+            factories["software_not_running"] = lambda: HostSoftware(coordinator, node)
         # free space and watched folders (ADR-0237): one sensor per entry, gone with it
         for ident in volumes(host):
             factories[f"free_{ident}"] = lambda ident=ident: HostFreeSpace(coordinator, node, ident)
@@ -85,7 +92,9 @@ async def async_setup_entry(
             factories[f"folder_{ident}"] = lambda ident=ident: HostFolder(coordinator, node, ident)
         package = {"pending_updates", "security_updates"}
         if host.get("last_report") is None:
-            return factories, package | undecided  # no report yet: whether there is a package source is open
+            return factories, package | undecided | {
+                "hardware"
+            }  # no report yet: whether there is a package source is open
         if host.get("system") is not None:
             factories["pending_updates"] = lambda: HostCount(coordinator, node, "pending_updates", "pending")
             factories["security_updates"] = lambda: HostCount(coordinator, node, "security_updates", "security")
@@ -108,6 +117,24 @@ class HostLastReport(VordrHostEntity, SensorEntity):
     @property
     def native_value(self) -> datetime | None:
         return _time(self.host.get("last_report"))
+
+
+class HostHardware(VordrHostEntity, SensorEntity):
+    """The machine the host runs on, as its agent reports it (ADR-0291): manufacturer and model, the four facts as
+    attributes, the memory in bytes."""
+
+    _attr_entity_category = EntityCategory.DIAGNOSTIC  # ADR-0202
+
+    def __init__(self, coordinator: VordrCoordinator, node: str) -> None:
+        super().__init__(coordinator, node, "hardware", PLATFORM)
+
+    @property
+    def native_value(self) -> str | None:
+        return machine(self.host)
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        return hardware(self.host)
 
 
 class HostLastBackup(VordrHostEntity, SensorEntity):
@@ -344,6 +371,26 @@ class HostOutdatedImages(VordrHostEntity, SensorEntity):
         if view.get("compared_at"):
             attrs["compared_at"] = view["compared_at"]
         return attrs
+
+
+class HostSoftware(VordrHostEntity, SensorEntity):
+    """How many of the host's containers and named services are down (ADR-0288): they start by themselves and do not
+    run, or their health check fails. No entity per container, because these come and go: the attribute software lists
+    all of them."""
+
+    _attr_state_class = SensorStateClass.MEASUREMENT
+    _unrecorded_attributes = frozenset({"software", "not_running"})  # can be long (ADR-0101), and no history
+
+    def __init__(self, coordinator: VordrCoordinator, node: str) -> None:
+        super().__init__(coordinator, node, "software_not_running", PLATFORM)
+
+    @property
+    def native_value(self) -> int | None:
+        return sw.not_running(self.host)
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        return sw.attributes(self.host)
 
 
 class HostFreeSpace(VordrHostEntity, SensorEntity):

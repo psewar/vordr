@@ -269,6 +269,28 @@ Er startet nur den Dienst dieses Runners neu, nur wenn dieser Dienst die Version
 an einem Job arbeitet. Ein Agent von vor diesem Schalter lehnt ein `agent.yaml` damit ab: zuerst den Agenten
 aktualisieren.
 
+## Welche Container und Dienste laufen (ADR-0288)
+
+Ohne Angabe aus. In `agent.yaml`, Linux:
+
+```yaml
+software:
+  containers: true
+  services: [shop, 'worker@*']
+```
+
+Unter Windows gibt es nur Dienste, nach Name oder Anzeigename: `services: ['Example Shop*']`. Die eigenen nennen; ein
+Eintrag nur aus `*` wird abgelehnt. Die Leitstelle bekommt Namen, Images, Zustände und Zustandsprüfungen, nie Umgebung,
+Befehlszeile, Mounts oder Ports. `vordr-agent software` gibt sofort aus, was gemeldet wird, `vordr-agent check-config`
+prüft den Abschnitt. Danach den Dienst neu starten.
+
+Mit `problem: true` ist etwas, das laufen sollte und es nicht tut, auch ein Problem des Hosts, mit einem Reparaturhinweis
+in Home Assistant. Auf einem Host des ersten Rings hält es die automatischen Installationen der späteren Ringe zurück, bis
+es wieder läuft.
+
+Vor dem Eintragen Leitstelle, Integration und Agenten aktualisieren: Ein älterer Agent lehnt die Datei ab, und eine ältere
+Leitstelle bekommt keine Liste.
+
 ## Freier Platz und beobachtete Ordner (ADR-0237)
 
 Jeder Agent meldet nach jeder Prüfung den freien Platz der eigenen Volumes des Hosts, ohne Eintrag: `/` und `/boot`, unter

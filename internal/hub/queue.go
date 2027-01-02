@@ -16,6 +16,7 @@ type queuedJob struct {
 	scope         string
 	by            string
 	outsideWindow string                       // the reason, if asked for outside the window (ADR-0087)
+	accept        string                       // the decision a person took (ADR-0292)
 	start         func() (*SentJob, AdminCode) // signs and sends the job when its turn comes
 }
 
@@ -54,7 +55,7 @@ func (s *Server) enqueue(node string, q queuedJob) AdminCode {
 	defer s.mu.Unlock()
 	for i, w := range s.queues[node] {
 		if w.verb == q.verb && w.scope == q.scope {
-			if q.outsideWindow != "" && w.outsideWindow == "" {
+			if q.outsideWindow != "" && w.outsideWindow == "" && w.accept == "" || q.accept != "" {
 				s.queues[node][i] = q
 			}
 			return AdminOK
